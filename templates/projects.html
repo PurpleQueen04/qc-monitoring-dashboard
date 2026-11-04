@@ -1,0 +1,50 @@
+
+{% extends "base.html" %}
+{% block body %}
+
+<section class="card">
+    <div class="section-head">
+        <div>
+            <p class="eyebrow">ADMINISTRATION</p>
+            <h2>Project Management</h2>
+        </div>
+    </div>
+
+    <form method="post" class="upload">
+        <input
+            type="text"
+            name="name"
+            placeholder="Enter project name"
+            required
+            maxlength="120"
+        >
+        <button class="small">Add Project</button>
+    </form>
+</section>
+
+<section class="card">
+    <h2>Existing Projects</h2>
+
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr>
+                    <th>PROJECT NAME</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for p in projects %}
+                <tr>
+                    <td>{{ p.name }}</td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td class="empty">No projects added yet.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+{% endblock %}
