@@ -281,6 +281,32 @@ def project_or_404(project_id):
 
 
 # =========================================================
+# TEMPORARY OT DATABASE SETUP
+# =========================================================
+
+@app.route("/admin/setup-ot-table")
+@login_required
+def setup_ot_table():
+    u = current_user()
+
+    if u.role != "ADMIN":
+        abort(403)
+
+    try:
+        db.create_all()
+        db.session.commit()
+
+        flash("OT database table created successfully!", "success")
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("OT table creation failed")
+        flash("Unable to create OT table. Check application logs.", "error")
+
+    return redirect(url_for("ot_records"))
+
+
+# =========================================================
 # REQUEST AND TEMPLATE CONFIGURATION
 # =========================================================
 
