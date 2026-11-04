@@ -1,0 +1,217 @@
+
+{% extends "base.html" %}
+
+{% block body %}
+
+<div class="topline">
+    <div>
+        <p class="eyebrow">OPERATIONS MANAGEMENT</p>
+        <h1>Edit OT Record</h1>
+        <p>Update overtime information.</p>
+    </div>
+
+    <a href="{{ url_for('ot_records') }}" class="btn-secondary">
+        Back to OT HRS
+    </a>
+</div>
+
+<div class="panel">
+    <div class="panel-header">
+        <h2>OT Record #{{ record.id }}</h2>
+        <p>
+            Project: <strong>{{ project.name }}</strong>
+        </p>
+    </div>
+
+    <form method="POST"
+        action="{{ url_for('edit_ot', ot_id=record.id) }}">
+
+        <div class="form-grid">
+
+            <div>
+                <label>Project</label>
+                <input type="text"
+                    value="{{ project.name }}"
+                    readonly>
+                <small>Project cannot be changed here.</small>
+            </div>
+
+            <div>
+                <label>QC Name</label>
+                <select name="qc_name" required>
+                    <option value="">Select QC</option>
+
+                    {% for q in roster %}
+                    <option value="{{ q.qc_name }}"
+                        {% if record.qc_name == q.qc_name %}selected{% endif %}>
+                        {{ q.qc_name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div>
+                <label>OT Date</label>
+                <input type="date"
+                    name="ot_date"
+                    value="{{ record.ot_date.isoformat() }}"
+                    required>
+            </div>
+
+            <div>
+                <label>OT Hours</label>
+                <input type="number"
+                    name="ot_hours"
+                    min="0.01"
+                    max="24"
+                    step="0.01"
+                    value="{{ '%.2f'|format(record.ot_hours) }}"
+                    required>
+            </div>
+
+        </div>
+
+        <div>
+            <label>Reason for OT</label>
+            <textarea name="reason"
+                rows="4"
+                required>{{ record.reason }}</textarea>
+        </div>
+
+        <div class="record-info">
+            <p>
+                <strong>Submitted By:</strong>
+                {{ record.submitter.full_name if record.submitter else "Unknown" }}
+            </p>
+
+            <p>
+                <strong>Submitted At:</strong>
+                {{ record.created_at.strftime("%b %d, %Y %I:%M %p") if record.created_at else "-" }}
+            </p>
+        </div>
+
+        <div class="form-actions">
+            <button type="submit" class="btn-primary">
+                Save Changes
+            </button>
+
+            <a href="{{ url_for('ot_records') }}"
+                class="btn-secondary">
+                Cancel
+            </a>
+        </div>
+
+    </form>
+</div>
+
+<style>
+.panel {
+    background: var(--card, #fff);
+    border: 1px solid var(--border, #e5e7eb);
+    border-radius: 12px;
+    padding: 22px;
+    margin-bottom: 20px;
+}
+
+.panel-header {
+    margin-bottom: 22px;
+}
+
+.panel-header h2 {
+    margin: 0 0 7px;
+}
+
+.panel-header p {
+    color: var(--muted, #64748b);
+    font-size: 14px;
+    margin: 0;
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+    margin-bottom: 18px;
+}
+
+label {
+    display: block;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 7px;
+}
+
+input, select, textarea {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px;
+    border: 1px solid var(--border, #d1d5db);
+    border-radius: 7px;
+    font: inherit;
+    background: var(--card, white);
+    color: inherit;
+}
+
+input[readonly] {
+    background: var(--surface, #f3f4f6);
+    cursor: not-allowed;
+}
+
+small {
+    display: block;
+    color: var(--muted, #64748b);
+    margin-top: 5px;
+}
+
+textarea {
+    resize: vertical;
+    margin-bottom: 18px;
+}
+
+.record-info {
+    padding: 12px 15px;
+    background: var(--surface, #f8fafc);
+    border-radius: 8px;
+    margin-bottom: 20px;
+}
+
+.record-info p {
+    margin: 5px 0;
+    font-size: 13px;
+}
+
+.form-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.btn-primary, .btn-secondary {
+    display: inline-block;
+    padding: 11px 17px;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 13px;
+}
+
+.btn-primary {
+    background: #2563eb;
+    color: white;
+}
+
+.btn-secondary {
+    background: #e5e7eb;
+    color: #111827;
+}
+
+@media (max-width: 650px) {
+    .form-grid {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+
+{% endblock %}
