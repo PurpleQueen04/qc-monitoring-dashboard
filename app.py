@@ -956,16 +956,14 @@ def users():
 # ADMIN - QC ROSTER
 # =========================================================
 
+
 @app.route("/admin/roster", methods=["GET", "POST"])
 @login_required
 @admin_required
 def roster_admin():
     if request.method == "POST":
         project_id = request.form.get("project_id", type=int)
-
-        name = request.form.get(
-            "qc_name", ""
-        ).strip()
+        name = request.form.get("qc_name", "").strip()
 
         if not db.session.get(Project, project_id) or not name:
             flash(
@@ -977,7 +975,6 @@ def roster_admin():
             project_id=project_id,
             qc_name=name
         ).first():
-
             flash(
                 "QC already exists in this project.",
                 "error"
@@ -1000,11 +997,44 @@ def roster_admin():
 
             flash("QC added to roster.", "success")
 
+        return redirect(url_for("roster_admin"))
+
     return render_template(
         "roster.html",
         projects=Project.query.order_by(Project.name).all(),
         roster=Roster.query.order_by(Roster.qc_name).all()
     )
+
+
+@app.post("/admin/roster/<int:roster_id>/toggle")
+@login_required
+@admin_required
+def toggle_roster(roster_id):
+    q = db.session.get(Roster, roster_id)
+
+    if not q:
+        abort(404)
+
+    project_or_404(q.project_id)
+
+    q.active = not q.active
+
+    status = "Active" if q.active else "Inactive"
+
+    audit(
+        "ROSTER_STATUS_UPDATE",
+        f"{q.qc_name} changed to {status}"
+    )
+
+    db.session.commit()
+
+    flash(
+        f"{q.qc_name} is now {status}.",
+        "success"
+    )
+
+    return redirect(url_for("roster_admin"))
+
 
 
 # =========================================================
