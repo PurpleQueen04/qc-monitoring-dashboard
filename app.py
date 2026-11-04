@@ -580,49 +580,63 @@ def upload_csv():
     return redirect(url_for("dashboard", project_id=project.id))
 
 
-@app.route("/admin/users", methods=["GET", "POST"])
+@app.route("/admin/projects", methods=["GET", "POST"])
 @login_required
 @admin_required
-def users():
+def projects_admin():
     if request.method == "POST":
-        name, username, password = (
-            request.form.get(k, "").strip()
-            for k in ("full_name", "username", "password")
-        )
+        name = request.form.get("name", "").strip()
 
-        role = request.form.get("role", "QC")
-        project_id = request.form.get("project_id", type=int)
+        if not name:
+            flash("Please enter a project name.", "error")
 
-        if not name or not username or len(password) < 12 or role not in ("ADMIN", "QC"):
-            flash(
-                "Provide name, username, valid role, and password of at least 12 characters.",
-                "error"
-            )
-
-        elif User.query.filter_by(username=username).first():
-            flash("Username already exists.", "error")
-
-        elif role == "QC" and not db.session.get(Project, project_id):
-            flash("QC user must have one assigned project.", "error")
+        elif Project.query.filter(
+            db.func.lower(Project.name) == name.lower()
+        ).first():
+            flash("This project already exists.", "error")
 
         else:
-            db.session.add(User(
-                full_name=name,
-                username=username,
-                password_hash=generate_password_hash(password),
-                role=role,
-                assigned_project_id=project_id if role == "QC" else None
-            ))
-
-            audit("USER_CREATE", f"{username} | {role}")
+            project = Project(name=name)
+            db.session.add(project)
+            audit("PROJECT_CREATE", f"Created project: {name}")
             db.session.commit()
-            flash("User created.", "success")
+            flash(f"Project {name} created successfully.", "success")
 
-    return render_template(
-        "users.html",
-        users=User.query.order_by(User.full_name).all(),
-        projects=Project.query.order_by(Project.name).all()
-    )
+        return redirect(url_for("projects_admin"))
+
+    projects = Project.query.order_by(Project.name).all()
+
+    return render_template("projects.html", projects=projects)
+
+
+@app.route("/admin/projects", methods=["GET", "POST"])
+@login_required
+@admin_required
+def projects_admin():
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+
+        if not name:
+            flash("Please enter a project name.", "error")
+
+        elif Project.query.filter(
+            db.func.lower(Project.name) == name.lower()
+        ).first():
+            flash("This project already exists.", "error")
+
+        else:
+            project = Project(name=name)
+            db.session.add(project)
+            audit("PROJECT_CREATE", f"Created project: {name}")
+            db.session.commit()
+            flash(f"Project {name} created successfully.", "success")
+
+        return redirect(url_for("projects_admin"))
+
+    projects = Project.query.order_by(Project.name).all()
+
+    return render_template("projects.html", projects=projects)
+
 
 
 @app.route("/admin/roster", methods=["GET", "POST"])
