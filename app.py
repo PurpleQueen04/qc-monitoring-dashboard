@@ -765,23 +765,22 @@ def upload_csv():
                 except ValueError:
                     d = date.fromisoformat(date_value)
 
+            manhours_value = row.get("MANHOURS", "").strip()
+            workload_value = row.get("WORKLOAD", "").strip()
+
             try:
-                mh = (
-                    float(row["MANHOURS"])
-                    if row.get("MANHOURS") else None
-                )
-
-                wl = float(row["WORKLOAD"] or 0)
-
+                mh = float(manhours_value) if manhours_value else None
             except ValueError:
-                raise ValueError(
-                    f"Invalid number for QC {row['QC NAME']}. "
-                    f"MANHOURS: {row.get('MANHOURS')}, "
-                    f"WORKLOAD: {row.get('WORKLOAD')}"
-                )
+                mh = None
 
-            if (mh is not None and mh < 0) or wl < 0:
+            try:
+                wl = float(workload_value) if workload_value else None
+            except ValueError:
+                wl = None
+
+            if (mh is not None and mh < 0) or (wl is not None and wl < 0):
                 raise ValueError("Negative values are not allowed.")
+            
 
             item = Performance.query.filter_by(
                 project_id=project.id,
