@@ -639,35 +639,6 @@ def projects_admin():
 
 
 
-@app.route("/admin/roster", methods=["GET", "POST"])
-@login_required
-@admin_required
-def roster_admin():
-    if request.method == "POST":
-        project_id = request.form.get("project_id", type=int)
-        name = request.form.get("qc_name", "").strip()
-
-        if not db.session.get(Project, project_id) or not name:
-            flash("Choose a project and enter a QC name.", "error")
-
-        elif Roster.query.filter_by(
-            project_id=project_id, qc_name=name
-        ).first():
-            flash("QC already exists in this project.", "error")
-
-        else:
-            db.session.add(Roster(project_id=project_id, qc_name=name))
-            audit("ROSTER_ADD", f"{name} | project {project_id}")
-            db.session.commit()
-            flash("QC added to roster.", "success")
-
-    return render_template(
-        "roster.html",
-        projects=Project.query.order_by(Project.name).all(),
-        roster=Roster.query.order_by(Roster.qc_name).all()
-    )
-
-
 @app.get("/admin/audit")
 @login_required
 @admin_required
