@@ -1,4 +1,47 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>QC Monitoring</title><link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}"></head>
-<body><header><div class="brand">QC <span>MONITORING</span></div>{% if current_user %}<nav><a href="{{url_for('dashboard')}}">Dashboard</a>{% if current_user.role=='ADMIN' %}<a href="{{url_for('users')}}">Accounts</a><a href="{{url_for('roster_admin')}}">Roster</a><a href="{{url_for('audit_log')}}">Audit Log</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a></nav><div class="user">{{current_user.full_name}} · {{current_user.role}}</div>{% endif %}</header>
-<main>{% with messages=get_flashed_messages(with_categories=true) %}{% for cat,msg in messages %}<div class="flash {{cat}}">{{msg}}</div>{% endfor %}{% endwith %}{% block body %}{% endblock %}</main><footer>QC Monitoring · Asia/Manila</footer></body></html>
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QC Monitoring</title>
+<link rel="stylesheet" href="{{ url_for('static',filename='style.css') }}">
+</head>
+
+<body>
+<header>
+    <div class="brand">QC <span>MONITORING</span></div>
+
+    {% if current_user %}
+    <nav>
+        <a href="{{url_for('dashboard')}}">Dashboard</a>
+
+        {% if current_user.role=='ADMIN' %}
+        <a href="{{url_for('projects_admin')}}">Projects</a>
+        <a href="{{url_for('users')}}">Accounts</a>
+        <a href="{{url_for('roster_admin')}}">Roster</a>
+        <a href="{{url_for('audit_log')}}">Audit Log</a>
+        {% endif %}
+
+        <a href="{{url_for('logout')}}">Logout</a>
+    </nav>
+
+    <div class="user">
+        {{current_user.full_name}} · {{current_user.role}}
+    </div>
+    {% endif %}
+</header>
+
+<main>
+    {% with messages=get_flashed_messages(with_categories=true) %}
+        {% for cat,msg in messages %}
+        <div class="flash {{cat}}">{{msg}}</div>
+        {% endfor %}
+    {% endwith %}
+
+    {% block body %}{% endblock %}
+</main>
+
+<footer>QC Monitoring · Asia/Manila</footer>
+</body>
+</html>
