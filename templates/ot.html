@@ -13,9 +13,7 @@
 
 {% set is_admin = current_user.role == "ADMIN" %}
 
-<!-- ================================================= -->
 <!-- SUMMARY -->
-<!-- ================================================= -->
 
 <div class="stats-grid">
     <div class="stat-card">
@@ -34,9 +32,7 @@
     </div>
 </div>
 
-<!-- ================================================= -->
 <!-- ADD OT FORM -->
-<!-- ================================================= -->
 
 <div class="panel">
     <div class="panel-header">
@@ -65,16 +61,18 @@
 
             <div>
                 <label>QC Name</label>
-                <select name="qc_name" required>
-                    <option value="">Select QC</option>
-                    {% for q in roster %}
-                    <option value="{{ q.qc_name }}">
+                <select name="qc_name" id="ot_qc" required disabled>
+                    <option value="">Select Project First</option>
+                    {% for q in all_rosters %}
+                    <option value="{{ q.qc_name }}"
+                        data-project-id="{{ q.project_id }}">
                         {{ q.qc_name }}
                     </option>
                     {% endfor %}
                 </select>
             </div>
         </div>
+
         {% else %}
         <div class="form-grid">
             <div>
@@ -119,9 +117,7 @@
     </form>
 </div>
 
-<!-- ================================================= -->
 <!-- FILTERS -->
-<!-- ================================================= -->
 
 <div class="panel">
     <div class="panel-header">
@@ -180,9 +176,7 @@
     </form>
 </div>
 
-<!-- ================================================= -->
-<!-- RECORDS TABLE -->
-<!-- ================================================= -->
+<!-- OT HISTORY TABLE -->
 
 <div class="panel">
     <div class="panel-header">
@@ -197,14 +191,17 @@
             <thead>
                 <tr>
                     <th>OT Date</th>
+
                     {% if is_admin %}
                     <th>Project</th>
                     {% endif %}
+
                     <th>QC Name</th>
                     <th>OT Hours</th>
                     <th>Reason</th>
                     <th>Submitted By</th>
                     <th>Submitted At</th>
+
                     {% if is_admin %}
                     <th>Actions</th>
                     {% endif %}
@@ -336,6 +333,11 @@ input, select, textarea {
     color: inherit;
 }
 
+select:disabled {
+    opacity: .6;
+    cursor: not-allowed;
+}
+
 textarea {
     resize: vertical;
     margin-bottom: 15px;
@@ -437,5 +439,57 @@ th {
     }
 }
 </style>
+
+{% if is_admin %}
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const projectSelect = document.getElementById("ot_project");
+    const qcSelect = document.getElementById("ot_qc");
+
+    if (!projectSelect || !qcSelect) {
+        return;
+    }
+
+    const qcOptions = Array.from(qcSelect.options).slice(1);
+
+    function updateQCOptions() {
+        const selectedProject = projectSelect.value;
+
+        qcSelect.innerHTML = "";
+
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+
+        if (!selectedProject) {
+            placeholder.textContent = "Select Project First";
+            qcSelect.disabled = true;
+            qcSelect.appendChild(placeholder);
+            return;
+        }
+
+        placeholder.textContent = "Select QC";
+        qcSelect.appendChild(placeholder);
+
+        const matchingQCs = qcOptions.filter(function (option) {
+            return option.dataset.projectId === selectedProject;
+        });
+
+        matchingQCs.forEach(function (option) {
+            qcSelect.appendChild(option.cloneNode(true));
+        });
+
+        qcSelect.disabled = matchingQCs.length === 0;
+
+        if (matchingQCs.length === 0) {
+            placeholder.textContent = "No QCs in this project";
+        }
+    }
+
+    projectSelect.addEventListener("change", updateQCOptions);
+
+    updateQCOptions();
+});
+</script>
+{% endif %}
 
 {% endblock %}
