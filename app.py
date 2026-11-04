@@ -755,14 +755,30 @@ def upload_csv():
                     f"Project mismatch for {row['QC NAME']}. Upload one project per file."
                 )
 
-            d = date.fromisoformat(row["DATE"])
+            date_value = row["DATE"].strip()
 
-            mh = (
-                float(row["MANHOURS"])
-                if row.get("MANHOURS") else None
-            )
+            try:
+                d = datetime.strptime(date_value, "%m/%d/%y").date()
+            except ValueError:
+                try:
+                    d = datetime.strptime(date_value, "%m/%d/%Y").date()
+                except ValueError:
+                    d = date.fromisoformat(date_value)
 
-            wl = float(row["WORKLOAD"] or 0)
+            try:
+                mh = (
+                    float(row["MANHOURS"])
+                    if row.get("MANHOURS") else None
+                )
+
+                wl = float(row["WORKLOAD"] or 0)
+
+            except ValueError:
+                raise ValueError(
+                    f"Invalid number for QC {row['QC NAME']}. "
+                    f"MANHOURS: {row.get('MANHOURS')}, "
+                    f"WORKLOAD: {row.get('WORKLOAD')}"
+                )
 
             if (mh is not None and mh < 0) or wl < 0:
                 raise ValueError("Negative values are not allowed.")
