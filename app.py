@@ -708,7 +708,15 @@ def upload_csv():
         ))
 
     try:
-        text = f.stream.read().decode("utf-8-sig")
+        raw_data = f.stream.read()
+
+        try:
+            text = raw_data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            try:
+                text = raw_data.decode("cp1252")
+            except UnicodeDecodeError:
+                text = raw_data.decode("latin-1")
 
         reader = csv.DictReader(io.StringIO(text))
 
