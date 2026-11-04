@@ -1,1 +1,76 @@
-{% extends "base.html" %}{% block body %}<p class="eyebrow">ADMINISTRATION</p><h1>QC Roster</h1><section class="card"><form method="post" class="gridform"><label>Project<select name="project_id" required>{% for p in projects %}<option value="{{p.id}}">{{p.name}}</option>{% endfor %}</select></label><label>QC Name<input name="qc_name" required></label><button>Add to roster</button></form></section><section class="card"><table><tr><th>QC Name</th><th>Project ID</th><th>Active</th></tr>{% for q in roster %}<tr><td>{{q.qc_name}}</td><td>{{q.project_id}}</td><td>{{q.active}}</td></tr>{% endfor %}</table></section>{% endblock %}
+
+{% extends "base.html" %}
+
+{% block body %}
+
+<p class="eyebrow">ADMINISTRATION</p>
+<h1>QC Roster</h1>
+
+<section class="card">
+    <form method="post" class="gridform">
+        <label>
+            Project
+            <select name="project_id" required>
+                {% for p in projects %}
+                <option value="{{p.id}}">{{p.name}}</option>
+                {% endfor %}
+            </select>
+        </label>
+
+        <label>
+            QC Name
+            <input name="qc_name" required>
+        </label>
+
+        <button>Add to roster</button>
+    </form>
+</section>
+
+<section class="card">
+    <h2>Existing QC Roster</h2>
+
+    <div class="table-wrap">
+        <table>
+            <tr>
+                <th>QC Name</th>
+                <th>Project ID</th>
+                <th>Active</th>
+                <th>Action</th>
+            </tr>
+
+            {% for q in roster %}
+            <tr>
+                <td>{{q.qc_name}}</td>
+                <td>{{q.project_id}}</td>
+
+                <td>
+                    {% if q.active %}
+                        <span>Active</span>
+                    {% else %}
+                        <span>Inactive</span>
+                    {% endif %}
+                </td>
+
+                <td>
+                    <form method="post"
+                          action="{{url_for('toggle_roster', roster_id=q.id)}}">
+
+                        {% if q.active %}
+                            <button type="submit">Deactivate</button>
+                        {% else %}
+                            <button type="submit">Activate</button>
+                        {% endif %}
+
+                    </form>
+                </td>
+            </tr>
+            {% else %}
+            <tr>
+                <td colspan="4">No QC roster entries found.</td>
+            </tr>
+            {% endfor %}
+        </table>
+    </div>
+</section>
+
+{% endblock %}
