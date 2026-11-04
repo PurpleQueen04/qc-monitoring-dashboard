@@ -148,11 +148,25 @@ def allowed_project_ids():
 
 
 def project_or_404(project_id):
-    if project_id not in allowed_project_ids():
+    allowed_ids = allowed_project_ids()
+    u = current_user()
+
+    print(
+        "PROJECT DEBUG:",
+        "user_id =", u.id if u else None,
+        "role =", u.role if u else None,
+        "submitted_project_id =", project_id,
+        "allowed_project_ids =", allowed_ids
+    )
+
+    if project_id not in allowed_ids:
         abort(403)
+
     p = db.session.get(Project, project_id)
+
     if not p:
         abort(404)
+
     return p
 
 
