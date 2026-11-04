@@ -3,6 +3,7 @@ import os
 import csv
 import io
 import secrets
+import math
 
 from datetime import datetime, date, time
 from functools import wraps
@@ -148,6 +149,50 @@ class CutTime(db.Model):
     time_in = db.Column(db.String(5), nullable=False)
     duration_minutes = db.Column(db.Integer, nullable=False)
     created_by = db.Column(db.Integer, db.ForeignKey("user.id"))
+
+
+# =========================================================
+# OT RECORD MODEL
+# =========================================================
+
+class OTRecord(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+
+    project_id = db.Column(
+        db.Integer,
+        db.ForeignKey("project.id"),
+        nullable=False
+    )
+
+    qc_name = db.Column(db.String(160), nullable=False)
+    ot_date = db.Column(db.Date, nullable=False)
+    ot_hours = db.Column(db.Float, nullable=False)
+    reason = db.Column(db.Text, nullable=False)
+
+    submitted_by = db.Column(
+        db.Integer,
+        db.ForeignKey("user.id"),
+        nullable=False
+    )
+
+    created_at = db.Column(
+        db.DateTime(timezone=True),
+        default=now_ph,
+        nullable=False
+    )
+
+    updated_at = db.Column(
+        db.DateTime(timezone=True),
+        default=now_ph,
+        onupdate=now_ph
+    )
+
+    project = db.relationship("Project")
+
+    submitter = db.relationship(
+        "User",
+        foreign_keys=[submitted_by]
+    )
 
 
 class Audit(db.Model):
@@ -453,13 +498,13 @@ def dashboard():
 
     work_date = request.args.get(
         "date",
-        date.today().isoformat()
+        now_ph().date().isoformat()
     )
 
     try:
         day = date.fromisoformat(work_date)
     except ValueError:
-        day = date.today()
+        day = now_ph().date()
 
     roster = (
         Roster.query.filter_by(
@@ -780,7 +825,6 @@ def upload_csv():
 
             if (mh is not None and mh < 0) or (wl is not None and wl < 0):
                 raise ValueError("Negative values are not allowed.")
-            
 
             item = Performance.query.filter_by(
                 project_id=project.id,
@@ -956,7 +1000,6 @@ def users():
 # ADMIN - QC ROSTER
 # =========================================================
 
-
 @app.route("/admin/roster", methods=["GET", "POST"])
 @login_required
 @admin_required
@@ -1035,6 +1078,347 @@ def toggle_roster(roster_id):
 
     return redirect(url_for("roster_admin"))
 
+
+# =========================================================
+# OT HRS - VIEW AND ADD RECORDS
+# =========================================================
+
+@app.route("/ot", methods=["GET", "POST"])
+@login_required
+def ot_records():
+    u = current_user()
+
+    if request.method == "POST":
+        qc_name = request.form.get("qc_name", "").strip()
+        ot_date_value = request.form.get("ot_date", "").strip()
+        reason = request.form.get("reason", "").strip()
+
+        try:
+            ot_date = date.fromisoformat(ot_date_value)
+            ot_hours = float(request.form.get("ot_hours", ""))
+        except (ValueError, TypeError):
+            flash("Enter a valid OT date and OT hours.", "error")
+            return redirect(url_for("ot_records"))
+
+        if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
+            flash(
+                "OT hours must be greater than 0 and not more than 24.",
+                "error"
+            )
+            return redirect(url_for("ot_records"))
+
+        if not qc_name or not reason:
+            flash("QC Name and Reason for OT are required.", "error")
+            return redirect(url_for("ot_records"))
+
+        # QC accounts are restricted to their assigned project.
+        if u.role == "QC":
+            project_id = u.assigned_project_id
+
+            if not project_id:
+                abort(403)
+
+        else:
+            project_id = request.form.get("project_id", type=int)
+
+        project = db.session.get(Project, project_id)
+
+        if not project:
+            abort(403)
+
+        # Verify that the QC belongs to the selected project.
+        roster_query = Roster.query.filter_by(
+            project_id=project_id,
+            qc_name=qc_name
+        )
+
+        # QC users can submit OT only for active team members.
+        if u.role == "QC":
+            roster_query = roster_query.filter_by(active=True)
+
+        if not roster_query.first():
+            abort(403)
+
+        record = OTRecord(
+            project_id=project_id,
+            qc_name=qc_name,
+            ot_date=ot_date,
+            ot_hours=ot_hours,
+            reason=reason,
+            submitted_by=u.id
+        )
+
+        db.session.add(record)
+
+        audit(
+            "OT_CREATE",
+            f"{qc_name} | {ot_date} | {ot_hours} hours | {project.name}"
+        )
+
+        db.session.commit()
+
+        flash("OT record submitted successfully.", "success")
+        return redirect(url_for("ot_records"))
+
+    # -----------------------------------------------------
+    # RECORD VISIBILITY
+    # -----------------------------------------------------
+
+    query = OTRecord.query
+
+    if u.role == "QC":
+        if not u.assigned_project_id:
+            abort(403)
+
+        selected_project = u.assigned_project_id
+
+        project = db.session.get(Project, selected_project)
+        projects = [project] if project else []
+
+        if not project:
+            abort(403)
+
+        query = query.filter_by(
+            project_id=selected_project
+        )
+
+        roster = Roster.query.filter_by(
+            project_id=selected_project,
+            active=True
+        ).order_by(Roster.qc_name).all()
+
+    else:
+        projects = Project.query.order_by(Project.name).all()
+
+        selected_project = request.args.get(
+            "project_id",
+            type=int
+        )
+
+        roster_query = Roster.query
+
+        if selected_project:
+            if not db.session.get(Project, selected_project):
+                abort(404)
+
+            query = query.filter_by(
+                project_id=selected_project
+            )
+
+            roster_query = roster_query.filter_by(
+                project_id=selected_project
+            )
+
+        roster = roster_query.order_by(
+            Roster.qc_name
+        ).all()
+
+    # -----------------------------------------------------
+    # FILTERS
+    # -----------------------------------------------------
+
+    selected_qc = request.args.get(
+        "qc_name",
+        ""
+    ).strip()
+
+    selected_date = request.args.get(
+        "ot_date",
+        ""
+    ).strip()
+
+    if selected_qc:
+        query = query.filter_by(
+            qc_name=selected_qc
+        )
+
+    if selected_date:
+        try:
+            filter_date = date.fromisoformat(selected_date)
+
+            query = query.filter_by(
+                ot_date=filter_date
+            )
+
+        except ValueError:
+            flash("Invalid date filter.", "error")
+            selected_date = ""
+
+    records = query.order_by(
+        OTRecord.ot_date.desc(),
+        OTRecord.created_at.desc()
+    ).all()
+
+    total_hours = sum(
+        record.ot_hours for record in records
+    )
+
+    qc_count = len({
+        record.qc_name for record in records
+    })
+
+    # All roster entries are passed for the Admin add-form dropdown.
+    # The template filters these options using each QC's project_id.
+    all_rosters = Roster.query.order_by(
+        Roster.qc_name
+    ).all()
+
+    return render_template(
+        "ot.html",
+        records=records,
+        projects=projects,
+        roster=roster,
+        all_rosters=all_rosters,
+        selected_project=selected_project,
+        selected_qc=selected_qc,
+        selected_date=selected_date,
+        total_hours=total_hours,
+        qc_count=qc_count
+    )
+
+
+# =========================================================
+# ADMIN - EDIT OT RECORD
+# =========================================================
+
+@app.route(
+    "/admin/ot/<int:ot_id>/edit",
+    methods=["GET", "POST"]
+)
+@login_required
+@admin_required
+def edit_ot(ot_id):
+    record = db.session.get(OTRecord, ot_id)
+
+    if not record:
+        abort(404)
+
+    project = db.session.get(
+        Project,
+        record.project_id
+    )
+
+    if not project:
+        abort(404)
+
+    if request.method == "POST":
+        qc_name = request.form.get(
+            "qc_name",
+            ""
+        ).strip()
+
+        reason = request.form.get(
+            "reason",
+            ""
+        ).strip()
+
+        try:
+            ot_date = date.fromisoformat(
+                request.form.get("ot_date", "")
+            )
+
+            ot_hours = float(
+                request.form.get("ot_hours", "")
+            )
+
+        except (ValueError, TypeError):
+            flash("Enter a valid OT date and OT hours.", "error")
+            return redirect(url_for(
+                "edit_ot",
+                ot_id=record.id
+            ))
+
+        if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
+            flash(
+                "OT hours must be greater than 0 and not more than 24.",
+                "error"
+            )
+            return redirect(url_for(
+                "edit_ot",
+                ot_id=record.id
+            ))
+
+        if not qc_name or not reason:
+            flash("QC Name and Reason are required.", "error")
+            return redirect(url_for(
+                "edit_ot",
+                ot_id=record.id
+            ))
+
+        # QC must belong to the original project.
+        if not Roster.query.filter_by(
+            project_id=record.project_id,
+            qc_name=qc_name
+        ).first():
+            abort(403)
+
+        old_details = (
+            f"{record.qc_name} | {record.ot_date} | "
+            f"{record.ot_hours} hours"
+        )
+
+        record.qc_name = qc_name
+        record.ot_date = ot_date
+        record.ot_hours = ot_hours
+        record.reason = reason
+
+        audit(
+            "OT_UPDATE",
+            f"OT #{record.id} | Old: {old_details} | "
+            f"New: {qc_name} | {ot_date} | {ot_hours} hours"
+        )
+
+        db.session.commit()
+
+        flash("OT record updated successfully.", "success")
+        return redirect(url_for("ot_records"))
+
+    roster = Roster.query.filter_by(
+        project_id=record.project_id
+    ).order_by(
+        Roster.qc_name
+    ).all()
+
+    return render_template(
+        "ot_edit.html",
+        record=record,
+        project=project,
+        roster=roster
+    )
+
+
+# =========================================================
+# ADMIN - DELETE OT RECORD
+# =========================================================
+
+@app.post("/admin/ot/<int:ot_id>/delete")
+@login_required
+@admin_required
+def delete_ot(ot_id):
+    record = db.session.get(
+        OTRecord,
+        ot_id
+    )
+
+    if not record:
+        abort(404)
+
+    details = (
+        f"OT #{record.id} | {record.qc_name} | "
+        f"{record.ot_date} | {record.ot_hours} hours"
+    )
+
+    audit(
+        "OT_DELETE",
+        details
+    )
+
+    db.session.delete(record)
+    db.session.commit()
+
+    flash("OT record deleted successfully.", "success")
+
+    return redirect(url_for("ot_records"))
 
 
 # =========================================================
