@@ -1,9 +1,10 @@
+
 import os, csv, io, secrets
 from datetime import datetime, date, time
 from functools import wraps
 from zoneinfo import ZoneInfo
 
-from flask import Flask, render_template, request, redirect, url_for, flash, session, abort, Response
+from flask import Flask, render_template, render_template_string, request, redirect, url_for, flash, session, abort, Response
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
@@ -16,8 +17,10 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 db = SQLAlchemy(app)
 
+
 def now_ph():
     return datetime.now(PH_TZ)
+
 
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -28,9 +31,11 @@ class User(db.Model):
     assigned_project_id = db.Column(db.Integer, db.ForeignKey("project.id"))
     active = db.Column(db.Boolean, default=True, nullable=False)
 
+
 class Project(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(120), unique=True, nullable=False)
+
 
 class Roster(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -38,6 +43,7 @@ class Roster(db.Model):
     qc_name = db.Column(db.String(160), nullable=False)
     active = db.Column(db.Boolean, default=True, nullable=False)
     __table_args__ = (db.UniqueConstraint("project_id", "qc_name"),)
+
 
 class Performance(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -47,6 +53,7 @@ class Performance(db.Model):
     manhours = db.Column(db.Float)
     workload = db.Column(db.Float, nullable=False, default=0)
     __table_args__ = (db.UniqueConstraint("project_id", "qc_name", "work_date"),)
+
 
 class Attendance(db.Model):
     id = db.Column(db.Integer, primary_key=True)
@@ -59,6 +66,7 @@ class Attendance(db.Model):
     updated_at = db.Column(db.DateTime(timezone=True), default=now_ph, onupdate=now_ph)
     __table_args__ = (db.UniqueConstraint("roster_id", "work_date"),)
 
+
 class CutTime(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     attendance_id = db.Column(db.Integer, db.ForeignKey("attendance.id"), nullable=False)
@@ -67,6 +75,7 @@ class CutTime(db.Model):
     duration_minutes = db.Column(db.Integer, nullable=False)
     created_by = db.Column(db.Integer, db.ForeignKey("user.id"))
 
+
 class Audit(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     actor_id = db.Column(db.Integer, db.ForeignKey("user.id"))
@@ -74,28 +83,38 @@ class Audit(db.Model):
     details = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), default=now_ph)
 
+
 def audit(action, details):
     db.session.add(Audit(actor_id=session.get("user_id"), action=action, details=details))
+
 
 def current_user():
     uid = session.get("user_id")
     return db.session.get(User, uid) if uid else None
 
+
 @app.before_request
 def office_ip_gate():
     # Set OFFICE_IP_ALLOWLIST to comma-separated trusted public IPs.
-    # During local development leave it blank. Trust X-Forwarded-For only behind
-    # a correctly configured trusted proxy; otherwise it can be spoofed.
-    allowed = {x.strip() for x in os.environ.get("OFFICE_IP_ALLOWLIST", "").split(",") if x.strip()}
+    # During local development leave it blank.
+    allowed = {
+        x.strip()
+        for x in os.environ.get("OFFICE_IP_ALLOWLIST", "").split(",")
+        if x.strip()
+    }
+
     if not allowed or request.endpoint in ("static", "health"):
         return
+
     remote = request.remote_addr or ""
     if remote not in allowed:
         abort(403)
 
+
 @app.context_processor
 def inject_user():
     return {"current_user": current_user(), "ph_now": now_ph()}
+
 
 def login_required(fn):
     @wraps(fn)
@@ -105,6 +124,7 @@ def login_required(fn):
             return redirect(url_for("login"))
         return fn(*args, **kwargs)
     return wrapper
+
 
 def admin_required(fn):
     @wraps(fn)
@@ -117,23 +137,144 @@ def admin_required(fn):
         return fn(*args, **kwargs)
     return wrapper
 
+
 def allowed_project_ids():
     u = current_user()
-    if not u: return []
+    if not u:
+        return []
     if u.role == "ADMIN":
         return [p.id for p in Project.query.all()]
     return [u.assigned_project_id] if u.assigned_project_id else []
+
 
 def project_or_404(project_id):
     if project_id not in allowed_project_ids():
         abort(403)
     p = db.session.get(Project, project_id)
-    if not p: abort(404)
+    if not p:
+        abort(404)
     return p
+
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+# TEMPORARY FIRST ADMIN SETUP PAGE
+@app.route("/initial-admin", methods=["GET", "POST"])
+def initial_admin():
+    setup_key = os.environ.get("ADMIN_SETUP_KEY", "")
+
+    # The setup page is unavailable unless the key is configured in Render.
+    if not setup_key:
+        abort(404)
+
+    # Create any missing database tables before checking for an Admin.
+    db.create_all()
+
+    # Close setup as soon as an Admin account exists.
+    if User.query.filter_by(role="ADMIN").first():
+        return "An Admin account already exists. Setup is closed.", 410
+
+    if request.method == "POST":
+        submitted_key = request.form.get("setup_key", "")
+
+        if not secrets.compare_digest(submitted_key, setup_key):
+            abort(403)
+
+        name = request.form.get("full_name", "").strip()
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+
+        if not name or not username:
+            return "Name and username are required.", 400
+
+        if len(password) < 12:
+            return "Password must be at least 12 characters.", 400
+
+        if password != confirm:
+            return "Passwords do not match.", 400
+
+        if User.query.filter_by(username=username).first():
+            return "Username already exists.", 400
+
+        admin = User(
+            full_name=name,
+            username=username,
+            password_hash=generate_password_hash(password),
+            role="ADMIN"
+        )
+
+        db.session.add(admin)
+        db.session.commit()
+
+        return "Admin account created successfully! You can now log in."
+
+    return render_template_string("""
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Initial Admin Setup</title>
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+                body {
+                    font-family: Arial, sans-serif;
+                    background: #f3f4f6;
+                    padding: 30px 15px;
+                }
+                .container {
+                    max-width: 420px;
+                    margin: 30px auto;
+                    background: white;
+                    padding: 25px;
+                    border-radius: 10px;
+                    box-shadow: 0 2px 10px rgba(0,0,0,.08);
+                }
+                input {
+                    width: 100%;
+                    padding: 11px;
+                    margin: 7px 0 16px;
+                    box-sizing: border-box;
+                }
+                button {
+                    width: 100%;
+                    padding: 12px;
+                    background: #2563eb;
+                    color: white;
+                    border: 0;
+                    border-radius: 5px;
+                    cursor: pointer;
+                }
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <h2>Create First Admin Account</h2>
+                <form method="POST">
+                    <label>Setup Key</label>
+                    <input type="password" name="setup_key" required>
+
+                    <label>Full Name</label>
+                    <input type="text" name="full_name" required>
+
+                    <label>Username</label>
+                    <input type="text" name="username" required>
+
+                    <label>Password (at least 12 characters)</label>
+                    <input type="password" name="password" minlength="12" required>
+
+                    <label>Confirm Password</label>
+                    <input type="password" name="confirm_password" minlength="12" required>
+
+                    <button type="submit">Create Admin</button>
+                </form>
+            </div>
+        </body>
+        </html>
+    """)
+
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -141,94 +282,199 @@ def login():
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
         u = User.query.filter_by(username=username, active=True).first()
+
         if u and check_password_hash(u.password_hash, password):
             session.clear()
             session["user_id"] = u.id
             return redirect(url_for("dashboard"))
+
         flash("Invalid username or password.", "error")
+
     return render_template("login.html")
+
 
 @app.get("/logout")
 def logout():
     session.clear()
     return redirect(url_for("login"))
 
+
 @app.get("/")
 @login_required
 def dashboard():
     u = current_user()
-    projects = Project.query.all() if u.role == "ADMIN" else ([db.session.get(Project, u.assigned_project_id)] if u.assigned_project_id else [])
+    projects = Project.query.all() if u.role == "ADMIN" else (
+        [db.session.get(Project, u.assigned_project_id)]
+        if u.assigned_project_id else []
+    )
+
     selected = request.args.get("project_id", type=int)
+
     if u.role == "QC":
         selected = u.assigned_project_id
     elif selected and selected not in [p.id for p in projects]:
         abort(403)
     elif not selected and projects:
         selected = projects[0].id
+
     work_date = request.args.get("date", date.today().isoformat())
-    try: day = date.fromisoformat(work_date)
-    except ValueError: day = date.today()
-    roster = Roster.query.filter_by(project_id=selected, active=True).order_by(Roster.qc_name).all() if selected else []
-    perf = Performance.query.filter_by(project_id=selected, work_date=day).order_by(Performance.qc_name).all() if selected else []
-    ats = Attendance.query.filter_by(project_id=selected, work_date=day).all() if selected else []
+
+    try:
+        day = date.fromisoformat(work_date)
+    except ValueError:
+        day = date.today()
+
+    roster = Roster.query.filter_by(
+        project_id=selected, active=True
+    ).order_by(Roster.qc_name).all() if selected else []
+
+    perf = Performance.query.filter_by(
+        project_id=selected, work_date=day
+    ).order_by(Performance.qc_name).all() if selected else []
+
+    ats = Attendance.query.filter_by(
+        project_id=selected, work_date=day
+    ).all() if selected else []
+
     present = sum(1 for a in ats if a.status in ("PRESENT", "UNDERTIME"))
     absent = sum(1 for a in ats if a.status == "ABSENT")
     total = present + absent
     workload = sum(x.workload for x in perf)
-    speeds = [x.workload/x.manhours for x in perf if x.manhours and x.manhours > 0]
-    avg_speed = sum(speeds)/len(speeds) if speeds else None
-    attendance_by_roster = {a.roster_id:a for a in ats}
-    return render_template("dashboard.html", projects=projects, selected=selected, day=day,
-        roster=roster, perf=perf, attendance_by_roster=attendance_by_roster,
-        present=present, absent=absent, present_pct=round(present/total*100) if total else 0,
-        absent_pct=round(absent/total*100) if total else 0, workload=workload, avg_speed=avg_speed)
+    speeds = [x.workload / x.manhours for x in perf if x.manhours and x.manhours > 0]
+    avg_speed = sum(speeds) / len(speeds) if speeds else None
+    attendance_by_roster = {a.roster_id: a for a in ats}
+
+    return render_template(
+        "dashboard.html",
+        projects=projects,
+        selected=selected,
+        day=day,
+        roster=roster,
+        perf=perf,
+        attendance_by_roster=attendance_by_roster,
+        present=present,
+        absent=absent,
+        present_pct=round(present / total * 100) if total else 0,
+        absent_pct=round(absent / total * 100) if total else 0,
+        workload=workload,
+        avg_speed=avg_speed
+    )
+
 
 @app.post("/attendance/<int:roster_id>")
 @login_required
 def update_attendance(roster_id):
     roster = db.session.get(Roster, roster_id)
-    if not roster or roster.project_id not in allowed_project_ids(): abort(403)
+
+    if not roster or roster.project_id not in allowed_project_ids():
+        abort(403)
+
     work_date = date.fromisoformat(request.form["work_date"])
     status = request.form.get("status")
-    if status not in ("PRESENT", "ABSENT", "UNDERTIME"): abort(400)
+
+    if status not in ("PRESENT", "ABSENT", "UNDERTIME"):
+        abort(400)
+
     time_left = request.form.get("time_left", "").strip() or None
+
     if status == "UNDERTIME" and not time_left:
         flash("Time Left is required for UNDERTIME.", "error")
-        return redirect(url_for("dashboard", project_id=roster.project_id, date=work_date.isoformat()))
-    if status != "UNDERTIME": time_left = None
-    a = Attendance.query.filter_by(roster_id=roster.id, work_date=work_date).first()
+        return redirect(url_for(
+            "dashboard",
+            project_id=roster.project_id,
+            date=work_date.isoformat()
+        ))
+
+    if status != "UNDERTIME":
+        time_left = None
+
+    a = Attendance.query.filter_by(
+        roster_id=roster.id, work_date=work_date
+    ).first()
+
     if not a:
-        a = Attendance(roster_id=roster.id, project_id=roster.project_id, work_date=work_date)
+        a = Attendance(
+            roster_id=roster.id,
+            project_id=roster.project_id,
+            work_date=work_date
+        )
         db.session.add(a)
+
     a.status, a.time_left, a.updated_by = status, time_left, current_user().id
+
     audit("ATTENDANCE_UPDATE", f"{roster.qc_name} | {work_date} | {status}")
     db.session.commit()
+
     flash("Attendance saved.", "success")
-    return redirect(url_for("dashboard", project_id=roster.project_id, date=work_date.isoformat()))
+    return redirect(url_for(
+        "dashboard",
+        project_id=roster.project_id,
+        date=work_date.isoformat()
+    ))
+
 
 @app.post("/cut-time/<int:roster_id>")
 @login_required
 def add_cut_time(roster_id):
     roster = db.session.get(Roster, roster_id)
-    if not roster or roster.project_id not in allowed_project_ids(): abort(403)
+
+    if not roster or roster.project_id not in allowed_project_ids():
+        abort(403)
+
     work_date = date.fromisoformat(request.form["work_date"])
-    out_s, in_s = request.form.get("time_out",""), request.form.get("time_in","")
+    out_s, in_s = request.form.get("time_out", ""), request.form.get("time_in", "")
+
     try:
         t1, t2 = time.fromisoformat(out_s), time.fromisoformat(in_s)
-        mins = int(((datetime.combine(date.today(),t2)-datetime.combine(date.today(),t1)).total_seconds()/60) % 1440)
-        if mins == 0: raise ValueError()
+        mins = int((
+            datetime.combine(date.today(), t2)
+            - datetime.combine(date.today(), t1)
+        ).total_seconds() / 60) % 1440
+
+        if mins == 0:
+            raise ValueError()
+
     except ValueError:
         flash("Enter valid different Time Out and Time In values.", "error")
-        return redirect(url_for("dashboard", project_id=roster.project_id, date=work_date.isoformat()))
-    a = Attendance.query.filter_by(roster_id=roster.id, work_date=work_date).first()
+        return redirect(url_for(
+            "dashboard",
+            project_id=roster.project_id,
+            date=work_date.isoformat()
+        ))
+
+    a = Attendance.query.filter_by(
+        roster_id=roster.id, work_date=work_date
+    ).first()
+
     if not a:
-        a = Attendance(roster_id=roster.id, project_id=roster.project_id, work_date=work_date, status="PRESENT", updated_by=current_user().id)
-        db.session.add(a); db.session.flush()
-    db.session.add(CutTime(attendance_id=a.id, time_out=out_s, time_in=in_s, duration_minutes=mins, created_by=current_user().id))
+        a = Attendance(
+            roster_id=roster.id,
+            project_id=roster.project_id,
+            work_date=work_date,
+            status="PRESENT",
+            updated_by=current_user().id
+        )
+        db.session.add(a)
+        db.session.flush()
+
+    db.session.add(CutTime(
+        attendance_id=a.id,
+        time_out=out_s,
+        time_in=in_s,
+        duration_minutes=mins,
+        created_by=current_user().id
+    ))
+
     audit("CUT_TIME_ADD", f"{roster.qc_name} | {work_date} | {out_s}-{in_s} | {mins} minutes")
     db.session.commit()
+
     flash("Cut-time session added.", "success")
-    return redirect(url_for("dashboard", project_id=roster.project_id, date=work_date.isoformat()))
+    return redirect(url_for(
+        "dashboard",
+        project_id=roster.project_id,
+        date=work_date.isoformat()
+    ))
+
 
 @app.post("/upload")
 @login_required
@@ -236,103 +482,209 @@ def upload_csv():
     project_id = request.form.get("project_id", type=int)
     project = project_or_404(project_id)
     f = request.files.get("file")
+
     if not f or not f.filename.lower().endswith(".csv"):
         flash("Please select a CSV file.", "error")
         return redirect(url_for("dashboard", project_id=project.id))
+
     try:
         text = f.stream.read().decode("utf-8-sig")
         reader = csv.DictReader(io.StringIO(text))
-        required = {"QC NAME","MANHOURS","WORKLOAD","PROJECT","DATE"}
+        required = {"QC NAME", "MANHOURS", "WORKLOAD", "PROJECT", "DATE"}
         headers = {h.strip().upper() for h in (reader.fieldnames or [])}
+
         if not required.issubset(headers):
-            raise ValueError("CSV must contain QC NAME, MANHOURS, WORKLOAD, PROJECT, DATE.")
+            raise ValueError(
+                "CSV must contain QC NAME, MANHOURS, WORKLOAD, PROJECT, DATE."
+            )
+
         count = 0
+
         for raw in reader:
-            row = {k.strip().upper(): (v or "").strip() for k,v in raw.items() if k}
-            if not row.get("QC NAME"): continue
+            row = {
+                k.strip().upper(): (v or "").strip()
+                for k, v in raw.items() if k
+            }
+
+            if not row.get("QC NAME"):
+                continue
+
             if row["PROJECT"].casefold() != project.name.casefold():
-                raise ValueError(f"Project mismatch for {row['QC NAME']}. Upload one project per file.")
+                raise ValueError(
+                    f"Project mismatch for {row['QC NAME']}. Upload one project per file."
+                )
+
             d = date.fromisoformat(row["DATE"])
             mh = float(row["MANHOURS"]) if row.get("MANHOURS") else None
             wl = float(row["WORKLOAD"] or 0)
-            if mh is not None and mh < 0 or wl < 0: raise ValueError("Negative values are not allowed.")
-            item = Performance.query.filter_by(project_id=project.id, qc_name=row["QC NAME"], work_date=d).first()
+
+            if (mh is not None and mh < 0) or wl < 0:
+                raise ValueError("Negative values are not allowed.")
+
+            item = Performance.query.filter_by(
+                project_id=project.id,
+                qc_name=row["QC NAME"],
+                work_date=d
+            ).first()
+
             if not item:
-                item = Performance(project_id=project.id, qc_name=row["QC NAME"], work_date=d)
+                item = Performance(
+                    project_id=project.id,
+                    qc_name=row["QC NAME"],
+                    work_date=d
+                )
                 db.session.add(item)
+
             item.manhours, item.workload = mh, wl
-            if not Roster.query.filter_by(project_id=project.id, qc_name=row["QC NAME"]).first():
-                db.session.add(Roster(project_id=project.id, qc_name=row["QC NAME"]))
+
+            if not Roster.query.filter_by(
+                project_id=project.id,
+                qc_name=row["QC NAME"]
+            ).first():
+                db.session.add(Roster(
+                    project_id=project.id,
+                    qc_name=row["QC NAME"]
+                ))
+
             count += 1
-        audit("CSV_IMPORT", f"{secure_filename(f.filename)} | {project.name} | {count} rows (upsert)")
+
+        audit(
+            "CSV_IMPORT",
+            f"{secure_filename(f.filename)} | {project.name} | {count} rows (upsert)"
+        )
         db.session.commit()
-        flash(f"Imported/updated {count} performance rows. Attendance was not changed.", "success")
+
+        flash(
+            f"Imported/updated {count} performance rows. Attendance was not changed.",
+            "success"
+        )
+
     except Exception as e:
         db.session.rollback()
         flash(f"CSV import failed: {e}", "error")
+
     return redirect(url_for("dashboard", project_id=project.id))
+
 
 @app.route("/admin/users", methods=["GET", "POST"])
 @login_required
 @admin_required
 def users():
     if request.method == "POST":
-        name, username, password = (request.form.get(k,"").strip() for k in ("full_name","username","password"))
-        role = request.form.get("role","QC")
+        name, username, password = (
+            request.form.get(k, "").strip()
+            for k in ("full_name", "username", "password")
+        )
+
+        role = request.form.get("role", "QC")
         project_id = request.form.get("project_id", type=int)
-        if not name or not username or len(password) < 12 or role not in ("ADMIN","QC"):
-            flash("Provide name, username, valid role, and password of at least 12 characters.", "error")
+
+        if not name or not username or len(password) < 12 or role not in ("ADMIN", "QC"):
+            flash(
+                "Provide name, username, valid role, and password of at least 12 characters.",
+                "error"
+            )
+
         elif User.query.filter_by(username=username).first():
             flash("Username already exists.", "error")
+
         elif role == "QC" and not db.session.get(Project, project_id):
             flash("QC user must have one assigned project.", "error")
+
         else:
-            db.session.add(User(full_name=name, username=username, password_hash=generate_password_hash(password),
-                role=role, assigned_project_id=project_id if role=="QC" else None))
+            db.session.add(User(
+                full_name=name,
+                username=username,
+                password_hash=generate_password_hash(password),
+                role=role,
+                assigned_project_id=project_id if role == "QC" else None
+            ))
+
             audit("USER_CREATE", f"{username} | {role}")
             db.session.commit()
             flash("User created.", "success")
-    return render_template("users.html", users=User.query.order_by(User.full_name).all(), projects=Project.query.order_by(Project.name).all())
 
-@app.route("/admin/roster", methods=["GET","POST"])
+    return render_template(
+        "users.html",
+        users=User.query.order_by(User.full_name).all(),
+        projects=Project.query.order_by(Project.name).all()
+    )
+
+
+@app.route("/admin/roster", methods=["GET", "POST"])
 @login_required
 @admin_required
 def roster_admin():
     if request.method == "POST":
-        project_id=request.form.get("project_id",type=int); name=request.form.get("qc_name","").strip()
-        if not db.session.get(Project,project_id) or not name:
+        project_id = request.form.get("project_id", type=int)
+        name = request.form.get("qc_name", "").strip()
+
+        if not db.session.get(Project, project_id) or not name:
             flash("Choose a project and enter a QC name.", "error")
-        elif Roster.query.filter_by(project_id=project_id,qc_name=name).first():
+
+        elif Roster.query.filter_by(
+            project_id=project_id, qc_name=name
+        ).first():
             flash("QC already exists in this project.", "error")
+
         else:
-            db.session.add(Roster(project_id=project_id,qc_name=name)); audit("ROSTER_ADD",f"{name} | project {project_id}"); db.session.commit(); flash("QC added to roster.","success")
-    return render_template("roster.html", projects=Project.query.order_by(Project.name).all(), roster=Roster.query.order_by(Roster.qc_name).all())
+            db.session.add(Roster(project_id=project_id, qc_name=name))
+            audit("ROSTER_ADD", f"{name} | project {project_id}")
+            db.session.commit()
+            flash("QC added to roster.", "success")
+
+    return render_template(
+        "roster.html",
+        projects=Project.query.order_by(Project.name).all(),
+        roster=Roster.query.order_by(Roster.qc_name).all()
+    )
+
 
 @app.get("/admin/audit")
 @login_required
 @admin_required
 def audit_log():
-    return render_template("audit.html", logs=Audit.query.order_by(Audit.created_at.desc()).limit(500).all())
+    return render_template(
+        "audit.html",
+        logs=Audit.query.order_by(Audit.created_at.desc()).limit(500).all()
+    )
+
 
 @app.cli.command("init-db")
 def init_db():
     db.create_all()
     print("Database tables created.")
 
+
 @app.cli.command("create-admin")
 def create_admin():
     db.create_all()
+
     username = input("Admin username: ").strip()
     name = input("Admin full name: ").strip()
+
     import getpass
     password = getpass.getpass("Admin password (12+ chars): ")
-    if len(password) < 12: raise SystemExit("Password must be at least 12 characters.")
-    if User.query.filter_by(username=username).first(): raise SystemExit("Username already exists.")
-    db.session.add(User(username=username, full_name=name, password_hash=generate_password_hash(password), role="ADMIN"))
+
+    if len(password) < 12:
+        raise SystemExit("Password must be at least 12 characters.")
+
+    if User.query.filter_by(username=username).first():
+        raise SystemExit("Username already exists.")
+
+    db.session.add(User(
+        username=username,
+        full_name=name,
+        password_hash=generate_password_hash(password),
+        role="ADMIN"
+    ))
+
     db.session.commit()
     print("Admin account created.")
+
 
 if __name__ == "__main__":
     with app.app_context():
         db.create_all()
+
     app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
