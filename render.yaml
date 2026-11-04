@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: qc-monitoring-flask
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app
+    healthCheckPath: /health
+    envVars:
+      - key: FLASK_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: OFFICE_IP_ALLOWLIST
+        value: 113.19.12.34

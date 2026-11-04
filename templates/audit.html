@@ -1,0 +1,1 @@
+{% extends "base.html" %}{% block body %}<p class="eyebrow">SECURITY & TRACEABILITY</p><h1>Audit Log</h1><section class="card"><table><tr><th>When</th><th>Actor ID</th><th>Action</th><th>Details</th></tr>{% for l in logs %}<tr><td>{{l.created_at}}</td><td>{{l.actor_id}}</td><td>{{l.action}}</td><td>{{l.details}}</td></tr>{% endfor %}</table></section>{% endblock %}
