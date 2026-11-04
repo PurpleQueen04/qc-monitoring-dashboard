@@ -446,11 +446,10 @@ document.addEventListener("DOMContentLoaded", function () {
     const projectSelect = document.getElementById("ot_project");
     const qcSelect = document.getElementById("ot_qc");
 
-    if (!projectSelect || !qcSelect) {
-        return;
-    }
+    if (!projectSelect || !qcSelect) return;
 
-    const qcOptions = Array.from(qcSelect.options).slice(1);
+    const qcOptions = Array.from(qcSelect.querySelectorAll("option"))
+        .filter(option => option.dataset.projectId);
 
     function updateQCOptions() {
         const selectedProject = projectSelect.value;
@@ -462,19 +461,19 @@ document.addEventListener("DOMContentLoaded", function () {
 
         if (!selectedProject) {
             placeholder.textContent = "Select Project First";
-            qcSelect.disabled = true;
             qcSelect.appendChild(placeholder);
+            qcSelect.disabled = true;
             return;
         }
 
         placeholder.textContent = "Select QC";
         qcSelect.appendChild(placeholder);
 
-        const matchingQCs = qcOptions.filter(function (option) {
-            return option.dataset.projectId === selectedProject;
-        });
+        const matchingQCs = qcOptions.filter(option =>
+            option.dataset.projectId === selectedProject
+        );
 
-        matchingQCs.forEach(function (option) {
+        matchingQCs.forEach(option => {
             qcSelect.appendChild(option.cloneNode(true));
         });
 
