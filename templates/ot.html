@@ -344,6 +344,21 @@ select option {
     color: #ffffff;
 }
 
+/* OT Date and OT Hours border */
+input[type="date"],
+input[type="number"] {
+    border: 1px solid #ffffff;
+    background: var(--card);
+    color: inherit;
+    color-scheme: dark;
+}
+
+/* Calendar icon */
+input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+    cursor: pointer;
+}
+
 select:disabled {
     opacity: .6;
     cursor: not-allowed;
