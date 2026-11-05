@@ -1,4 +1,4 @@
-
+```html
 {% extends "base.html" %}
 
 {% block body %}
@@ -10,68 +10,95 @@
         <p class="muted">Performance and attendance summary</p>
     </div>
 
-    <form class="filters" method="get">
+    <form class="filters" method="get" action="{{ url_for('dashboard') }}">
         <label>
             Project
-            <select name="project_id" {% if current_user.role=='QC' %}disabled{% endif %}>
-                {% for p in projects %}
-                <option value="{{p.id}}" {% if selected==p.id %}selected{% endif %}>
-                    {{p.name}}
-                </option>
-                {% endfor %}
-            </select>
+
+            {% if current_user.role == 'QC' %}
+                <select disabled>
+                    {% for p in projects %}
+                    <option value="{{ p.id }}" {% if selected == p.id %}selected{% endif %}>
+                        {{ p.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+
+                <input type="hidden" name="project_id" value="{{ selected or '' }}">
+            {% else %}
+                <select name="project_id">
+                    {% for p in projects %}
+                    <option value="{{ p.id }}" {% if selected == p.id %}selected{% endif %}>
+                        {{ p.name }}
+                    </option>
+                    {% endfor %}
+                </select>
+            {% endif %}
         </label>
 
         <label>
             Date
-            <input type="date" name="date" value="{{day.isoformat()}}">
+            <input
+                type="date"
+                name="date"
+                value="{{ day.isoformat() }}"
+                required
+            >
         </label>
 
-        <button class="small">Apply</button>
+        <button type="submit" class="small">Apply</button>
     </form>
 </div>
 
+<!-- DASHBOARD SUMMARY -->
 <div class="stats">
     <div class="stat">
         <span>PRESENT</span>
-        <strong>{{present}}</strong>
+        <strong>{{ present }}</strong>
     </div>
 
     <div class="stat">
         <span>ABSENT</span>
-        <strong>{{absent}}</strong>
+        <strong>{{ absent }}</strong>
     </div>
 
     <div class="stat">
         <span>TOTAL WORKLOAD</span>
-        <strong>{{"%.2f"|format(workload)}}</strong>
+        <strong>{{ "%.2f"|format(workload) }}</strong>
     </div>
 
     <div class="stat">
         <span>AVERAGE SPEED</span>
-        <strong>{{"%.2f"|format(avg_speed) if avg_speed is not none else "—"}}</strong>
+        <strong>
+            {{ "%.2f"|format(avg_speed) if avg_speed is not none else "—" }}
+        </strong>
     </div>
 </div>
 
+<!-- ATTENDANCE OVERVIEW -->
 <section class="card">
     <div class="section-head">
         <div>
             <p class="eyebrow">ATTENDANCE OVERVIEW</p>
             <h2>Present vs Absent</h2>
         </div>
-        <b>{{present_pct}}% present</b>
+
+        <b>{{ present_pct }}% present</b>
     </div>
 
     <div class="bar">
-        <div class="present" style="width:{{present_pct}}%"></div>
+        <div
+            class="present"
+            style="width: {{ present_pct }}%"
+        ></div>
     </div>
 
     <p class="muted">
-        {{present_pct}}% Present · {{absent_pct}}% Absent.
+        {{ present_pct }}% Present · {{ absent_pct }}% Absent.
         Undertime is counted as present; cut-time is supplemental.
     </p>
 </section>
 
+<!-- QC PERFORMANCE -->
 <section class="card">
     <div class="section-head">
         <div>
@@ -80,22 +107,43 @@
         </div>
     </div>
 
-    <form class="upload"
-          method="post"
-          action="{{url_for('upload_csv')}}"
-          enctype="multipart/form-data">
+    <!-- CSV / ODS UPLOAD -->
+    <form
+        class="upload"
+        method="post"
+        action="{{ url_for('upload_csv') }}"
+        enctype="multipart/form-data"
+    >
+        <input
+            type="hidden"
+            name="project_id"
+            value="{{ selected or '' }}"
+        >
 
-        <input type="hidden" name="project_id" value="{{selected}}">
-        <input type="file" name="file" accept=".csv" required>
-        <button class="small">Upload CSV</button>
+        <input
+            type="file"
+            name="file"
+            accept=".csv,.ods"
+            required
+        >
+
+        <button type="submit" class="small">
+            Upload Performance
+        </button>
     </form>
 
     <p class="hint">
-        Required: QC NAME, MANHOURS, WORKLOAD, PROJECT, DATE.
-        SPEED is calculated automatically.
-        Upload updates performance only, never attendance.
+        Accepted files: CSV and ODS.
+
+        Required columns: QC NAME, MANHOURS, WORKLOAD, DATE.
+
+        Optional columns: PROJECT, STATUS or PRESENT OR ABSENT.
+
+        SPEED is automatically calculated as WORKLOAD ÷ MANHOURS.
+        Attendance is not changed by this upload.
     </p>
 
+    <!-- PERFORMANCE TABLE -->
     <div class="table-wrap">
         <table>
             <thead>
@@ -110,17 +158,29 @@
             <tbody>
                 {% for r in perf %}
                 <tr>
-                    <td>{{r.qc_name}}</td>
-                    <td>{{r.manhours if r.manhours is not none else "—"}}</td>
-                    <td>{{r.workload}}</td>
+                    <td>{{ r.qc_name }}</td>
+
                     <td>
-                        {{"%.2f"|format(r.workload/r.manhours) if r.manhours and r.manhours>0 else "—"}}
+                        {{ "%.2f"|format(r.manhours) if r.manhours is not none else "—" }}
+                    </td>
+
+                    <td>
+                        {{ "%.2f"|format(r.workload) }}
+                    </td>
+
+                    <td>
+                        {% if r.manhours is not none and r.manhours > 0 %}
+                            {{ "%.2f"|format(r.workload / r.manhours) }}
+                        {% else %}
+                            —
+                        {% endif %}
                     </td>
                 </tr>
+
                 {% else %}
                 <tr>
                     <td colspan="4" class="empty">
-                        No performance records for this date.
+                        No performance records for the selected project and date.
                     </td>
                 </tr>
                 {% endfor %}
@@ -129,6 +189,7 @@
     </div>
 </section>
 
+<!-- QC ATTENDANCE LIST -->
 <section>
     <div class="section-head">
         <div>
@@ -139,75 +200,88 @@
 
     <div class="roster">
         {% for person in roster %}
-        {% set a=attendance_by_roster.get(person.id) %}
+        {% set a = attendance_by_roster.get(person.id) %}
 
         <article class="person card">
 
             <div class="person-title">
                 <div>
-                    <b>{{person.qc_name}}</b>
+                    <b>{{ person.qc_name }}</b>
 
                     <small>
-                        {{a.status if a else "NOT SET"}}
+                        {{ a.status if a else "NOT SET" }}
+
                         {% if a and a.time_left %}
-                        · Time left {{a.time_left}}
+                            · Time left {{ a.time_left }}
                         {% endif %}
                     </small>
                 </div>
 
-                <span class="dot {{(a.status if a else 'NONE')|lower}}"></span>
+                <span class="dot {{ (a.status if a else 'NONE')|lower }}"></span>
             </div>
 
-            <form method="post"
-                  action="{{url_for('update_attendance',roster_id=person.id)}}"
-                  class="inline">
-
-                <input type="hidden"
-                       name="work_date"
-                       value="{{day.isoformat()}}">
+            <!-- UPDATE ATTENDANCE -->
+            <form
+                method="post"
+                action="{{ url_for('update_attendance', roster_id=person.id) }}"
+                class="inline"
+            >
+                <input
+                    type="hidden"
+                    name="work_date"
+                    value="{{ day.isoformat() }}"
+                >
 
                 <select name="status">
-                    <option {% if a and a.status=='PRESENT' %}selected{% endif %}>
+                    <option value="PRESENT" {% if a and a.status == 'PRESENT' %}selected{% endif %}>
                         PRESENT
                     </option>
 
-                    <option {% if a and a.status=='ABSENT' %}selected{% endif %}>
+                    <option value="ABSENT" {% if a and a.status == 'ABSENT' %}selected{% endif %}>
                         ABSENT
                     </option>
 
-                    <option {% if a and a.status=='UNDERTIME' %}selected{% endif %}>
+                    <option value="UNDERTIME" {% if a and a.status == 'UNDERTIME' %}selected{% endif %}>
                         UNDERTIME
                     </option>
                 </select>
 
-                <input name="time_left"
-                       type="time"
-                       placeholder="Time left"
-                       value="{{a.time_left if a and a.time_left else ''}}">
+                <input
+                    name="time_left"
+                    type="time"
+                    placeholder="Time left"
+                    value="{{ a.time_left if a and a.time_left else '' }}"
+                >
 
-                <button class="small">Save</button>
+                <button type="submit" class="small">
+                    Save
+                </button>
             </form>
 
-            <form method="post"
-                  action="{{url_for('add_cut_time',roster_id=person.id)}}"
-                  class="inline cut">
-
-                <input type="hidden"
-                       name="work_date"
-                       value="{{day.isoformat()}}">
+            <!-- CUT-TIME -->
+            <form
+                method="post"
+                action="{{ url_for('add_cut_time', roster_id=person.id) }}"
+                class="inline cut"
+            >
+                <input
+                    type="hidden"
+                    name="work_date"
+                    value="{{ day.isoformat() }}"
+                >
 
                 <input type="time" name="time_out" required>
                 <input type="time" name="time_in" required>
 
-                <button class="small secondary">+ Cut-time</button>
+                <button type="submit" class="small secondary">
+                    + Cut-time
+                </button>
             </form>
 
             {% if a %}
-            {% set sessions = a.id %}
-
             <small class="muted">
                 Last updated
-                {{a.updated_at.strftime('%Y-%m-%d %H:%M') if a.updated_at else '—'}}
+                {{ a.updated_at.strftime('%Y-%m-%d %H:%M') if a.updated_at else '—' }}
             </small>
             {% endif %}
 
@@ -246,3 +320,4 @@ window.addEventListener('pageshow', function() {
 </script>
 
 {% endblock %}
+```
