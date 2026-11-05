@@ -71,19 +71,26 @@ class Project(db.Model):
     name = db.Column(db.String(120), unique=True, nullable=False)
 
 
+
 class Roster(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+
     project_id = db.Column(
         db.Integer,
         db.ForeignKey("project.id"),
         nullable=False
     )
+
     qc_name = db.Column(db.String(160), nullable=False)
     active = db.Column(db.Boolean, default=True, nullable=False)
+
+    # Allows access to the actual Project name
+    project = db.relationship("Project", backref="rosters")
 
     __table_args__ = (
         db.UniqueConstraint("project_id", "qc_name"),
     )
+
 
 
 class Performance(db.Model):
