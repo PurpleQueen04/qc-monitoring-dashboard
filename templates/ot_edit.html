@@ -157,6 +157,32 @@ select option {
     color: inherit;
 }
 
+/* Dropdown border */
+select {
+    border: 1px solid #ffffff;
+}
+
+/* Dropdown options/results */
+select option {
+    background: #000000;
+    color: #ffffff;
+}
+
+/* OT Date and OT Hours border */
+input[type="date"],
+input[type="number"] {
+    border: 1px solid #ffffff;
+    background: var(--card);
+    color: inherit;
+    color-scheme: dark;
+}
+
+/* Calendar icon */
+input[type="date"]::-webkit-calendar-picker-indicator {
+    filter: invert(1);
+    cursor: pointer;
+}
+
 input[readonly] {
     background: var(--card);
     color: inherit;
@@ -176,7 +202,9 @@ textarea {
 
 .record-info {
     padding: 12px 15px;
-    background: var(--surface, #f8fafc);
+    background: var(--card);
+    color: inherit;
+    border: 1px solid var(--border);
     border-radius: 8px;
     margin-bottom: 20px;
 }
