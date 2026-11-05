@@ -613,9 +613,13 @@ def update_attendance(roster_id):
     if not roster or roster.project_id not in allowed_project_ids():
         abort(403)
 
-    work_date = date.fromisoformat(
-        request.form["work_date"]
-    )
+    try:
+        work_date = date.fromisoformat(
+            request.form.get("work_date", "")
+        )
+    except (ValueError, TypeError):
+        flash("Invalid attendance date.", "error")
+        return redirect(url_for("dashboard"))
 
     status = request.form.get("status")
 
@@ -628,7 +632,6 @@ def update_attendance(roster_id):
 
     if status == "UNDERTIME" and not time_left:
         flash("Time Left is required for UNDERTIME.", "error")
-
         return redirect(url_for(
             "dashboard",
             project_id=roster.project_id,
@@ -683,9 +686,13 @@ def add_cut_time(roster_id):
     if not roster or roster.project_id not in allowed_project_ids():
         abort(403)
 
-    work_date = date.fromisoformat(
-        request.form["work_date"]
-    )
+    try:
+        work_date = date.fromisoformat(
+            request.form.get("work_date", "")
+        )
+    except (ValueError, TypeError):
+        flash("Invalid cut-time date.", "error")
+        return redirect(url_for("dashboard"))
 
     out_s = request.form.get("time_out", "")
     in_s = request.form.get("time_in", "")
@@ -743,7 +750,8 @@ def add_cut_time(roster_id):
 
     audit(
         "CUT_TIME_ADD",
-        f"{roster.qc_name} | {work_date} | {out_s}-{in_s} | {mins} minutes"
+        f"{roster.qc_name} | {work_date} | "
+        f"{out_s}-{in_s} | {mins} minutes"
     )
 
     db.session.commit()
@@ -821,36 +829,53 @@ def upload_csv():
             if not row.get("QC NAME"):
                 continue
 
-            if row["PROJECT"].casefold() != project.name.casefold():
+            if row.get("PROJECT", "").casefold() != project.name.casefold():
                 raise ValueError(
-                    f"Project mismatch for {row['QC NAME']}. Upload one project per file."
+                    f"Project mismatch for {row['QC NAME']}. "
+                    "Upload one project per file."
                 )
 
-            date_value = row["DATE"].strip()
+            date_value = row.get("DATE", "").strip()
 
             try:
-                d = datetime.strptime(date_value, "%m/%d/%y").date()
+                d = datetime.strptime(
+                    date_value, "%m/%d/%y"
+                ).date()
             except ValueError:
                 try:
-                    d = datetime.strptime(date_value, "%m/%d/%Y").date()
+                    d = datetime.strptime(
+                        date_value, "%m/%d/%Y"
+                    ).date()
                 except ValueError:
                     d = date.fromisoformat(date_value)
 
             manhours_value = row.get("MANHOURS", "").strip()
             workload_value = row.get("WORKLOAD", "").strip()
 
+            # MANHOURS validation
             try:
                 mh = float(manhours_value) if manhours_value else None
             except ValueError:
                 mh = None
 
+            # WORKLOAD validation
             try:
-                wl = float(workload_value) if workload_value else None
+                wl = float(workload_value) if workload_value else 0.0
             except ValueError:
-                wl = None
+                raise ValueError(
+                    f"Invalid WORKLOAD value for {row['QC NAME']}."
+                )
 
-            if (mh is not None and mh < 0) or (wl is not None and wl < 0):
-                raise ValueError("Negative values are not allowed.")
+            if (
+                (mh is not None and (
+                    not math.isfinite(mh) or mh < 0
+                ))
+                or not math.isfinite(wl)
+                or wl < 0
+            ):
+                raise ValueError(
+                    "Invalid or negative MANHOURS/WORKLOAD values."
+                )
 
             item = Performance.query.filter_by(
                 project_id=project.id,
@@ -885,13 +910,15 @@ def upload_csv():
 
         audit(
             "CSV_IMPORT",
-            f"{secure_filename(f.filename)} | {project.name} | {count} rows (upsert)"
+            f"{secure_filename(f.filename)} | "
+            f"{project.name} | {count} rows (upsert)"
         )
 
         db.session.commit()
 
         flash(
-            f"Imported/updated {count} performance rows. Attendance was not changed.",
+            f"Imported/updated {count} performance rows. "
+            "Attendance was not changed.",
             "success"
         )
 
@@ -1015,6 +1042,115 @@ def users():
         "users.html",
         users=User.query.order_by(User.full_name).all(),
         projects=projects
+    )
+
+# =========================================================
+# ADMIN - ABSENT LIST
+# =========================================================
+
+@app.route("/admin/absent-list")
+@login_required
+@admin_required
+def absent_list():
+
+    today = now_ph().date()
+    first_day = today.replace(day=1)
+
+    from_value = request.args.get("from_date", "")
+    to_value = request.args.get("to_date", "")
+
+    try:
+        start_date = (
+            date.fromisoformat(from_value)
+            if from_value else first_day
+        )
+
+        end_date = (
+            date.fromisoformat(to_value)
+            if to_value else today
+        )
+
+        if start_date > end_date:
+            raise ValueError()
+
+    except ValueError:
+        flash(
+            "Invalid date range. Please select valid dates.",
+            "error"
+        )
+        start_date = first_day
+        end_date = today
+
+    attendance_rows = (
+        db.session.query(
+            Roster.qc_name,
+            Project.name.label("project_name"),
+            Attendance.status
+        )
+        .join(
+            Roster,
+            Attendance.roster_id == Roster.id
+        )
+        .join(
+            Project,
+            Attendance.project_id == Project.id
+        )
+        .filter(
+            Attendance.work_date >= start_date,
+            Attendance.work_date <= end_date
+        )
+        .all()
+    )
+
+    summary = {}
+
+    for row in attendance_rows:
+        key = (row.qc_name, row.project_name)
+
+        if key not in summary:
+            summary[key] = {
+                "name": row.qc_name,
+                "project": row.project_name,
+                "total_days": 0,
+                "absent_days": 0
+            }
+
+        # All recorded statuses count:
+        # PRESENT, ABSENT, and UNDERTIME.
+        summary[key]["total_days"] += 1
+
+        if row.status == "ABSENT":
+            summary[key]["absent_days"] += 1
+
+    records = []
+
+    for item in summary.values():
+        total_days = item["total_days"]
+        absent_days = item["absent_days"]
+
+        absent_rate = (
+            absent_days / total_days * 100
+            if total_days else 0
+        )
+
+        records.append({
+            "name": item["name"],
+            "project": item["project"],
+            "absent_rate": round(absent_rate, 2)
+        })
+
+    records.sort(
+        key=lambda x: (
+            -x["absent_rate"],
+            x["name"].lower()
+        )
+    )
+
+    return render_template(
+        "absent_list.html",
+        records=records,
+        start_date=start_date,
+        end_date=end_date
     )
 
 
