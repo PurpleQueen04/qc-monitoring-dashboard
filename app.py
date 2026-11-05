@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from flask import (
     Flask, render_template, render_template_string,
     request, redirect, url_for, flash, session,
-    abort
+    abort, send_file
 )
 
 from flask_sqlalchemy import SQLAlchemy
@@ -1050,6 +1050,267 @@ def upload_csv():
         project_id=project.id
     ))
 
+# =========================================================
+# EXPORT DATA TO ODS
+# =========================================================
+
+def make_ods_response(dataframe, filename):
+    output = io.BytesIO()
+
+    dataframe.to_excel(
+        output,
+        index=False,
+        engine="odf",
+        sheet_name="Export"
+    )
+
+    output.seek(0)
+
+    return send_file(
+        output,
+        as_attachment=True,
+        download_name=filename,
+        mimetype="application/vnd.oasis.opendocument.spreadsheet"
+    )
+
+
+def get_export_project(project_id):
+    u = current_user()
+
+    if u.role == "QC":
+        if not u.assigned_project_id:
+            abort(403)
+
+        if project_id and project_id != u.assigned_project_id:
+            abort(403)
+
+        project_id = u.assigned_project_id
+
+    elif project_id:
+        project_or_404(project_id)
+
+    return project_id
+
+
+def parse_export_date(value):
+    if not value:
+        return None
+
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        abort(400, description="Invalid export date.")
+
+
+# ---------------------------------------------------------
+# EXPORT QC PERFORMANCE
+# ---------------------------------------------------------
+
+@app.get("/export/performance")
+@login_required
+def export_performance():
+    project_id = request.args.get("project_id", type=int)
+    work_date = parse_export_date(request.args.get("date"))
+
+    if not project_id or not work_date:
+        abort(400, description="Project and date are required.")
+
+    project_id = get_export_project(project_id)
+
+    records = Performance.query.filter_by(
+        project_id=project_id,
+        work_date=work_date
+    ).order_by(Performance.qc_name).all()
+
+    rows = []
+
+    for r in records:
+        speed = (
+            r.workload / r.manhours
+            if r.manhours is not None and r.manhours > 0
+            else None
+        )
+
+        rows.append({
+            "QC NAME": r.qc_name,
+            "QC ASSIGNED": r.qc_assigned or "",
+            "MANHOURS": r.manhours,
+            "WORKLOAD": r.workload,
+            "SPEED": round(speed, 2) if speed is not None else "",
+            "REMARKS": r.remarks or ""
+        })
+
+    columns = [
+        "QC NAME",
+        "QC ASSIGNED",
+        "MANHOURS",
+        "WORKLOAD",
+        "SPEED",
+        "REMARKS"
+    ]
+
+    dataframe = pd.DataFrame(rows, columns=columns)
+
+    return make_ods_response(
+        dataframe,
+        f"QC_Performance_{work_date.isoformat()}.ods"
+    )
+
+
+# ---------------------------------------------------------
+# EXPORT ATTENDANCE
+# ---------------------------------------------------------
+
+@app.get("/export/attendance")
+@login_required
+def export_attendance():
+    project_id = request.args.get("project_id", type=int)
+    work_date = parse_export_date(request.args.get("date"))
+
+    if not project_id or not work_date:
+        abort(400, description="Project and date are required.")
+
+    project_id = get_export_project(project_id)
+
+    attendance_records = (
+        db.session.query(Attendance, Roster)
+        .join(Roster, Attendance.roster_id == Roster.id)
+        .filter(
+            Attendance.project_id == project_id,
+            Attendance.work_date == work_date
+        )
+        .order_by(Roster.qc_name)
+        .all()
+    )
+
+    cut_times = (
+        db.session.query(CutTime, Attendance.roster_id)
+        .join(
+            Attendance,
+            CutTime.attendance_id == Attendance.id
+        )
+        .filter(
+            Attendance.project_id == project_id,
+            Attendance.work_date == work_date
+        )
+        .order_by(CutTime.id)
+        .all()
+    )
+
+    cut_time_by_roster = {}
+
+    for cut_time, roster_id in cut_times:
+        detail = (
+            f"OUT: {cut_time.time_out} | "
+            f"IN: {cut_time.time_in} | "
+            f"DURATION: {cut_time.duration_minutes} minutes"
+        )
+
+        cut_time_by_roster.setdefault(roster_id, []).append(detail)
+
+    rows = []
+
+    for attendance, roster in attendance_records:
+        rows.append({
+            "QC NAME": roster.qc_name,
+            "DATE": attendance.work_date,
+            "STATUS": attendance.status,
+            "TIME LEFT": attendance.time_left or "",
+            "CUT-TIME DETAILS": "; ".join(
+                cut_time_by_roster.get(roster.id, [])
+            )
+        })
+
+    columns = [
+        "QC NAME",
+        "DATE",
+        "STATUS",
+        "TIME LEFT",
+        "CUT-TIME DETAILS"
+    ]
+
+    dataframe = pd.DataFrame(rows, columns=columns)
+
+    return make_ods_response(
+        dataframe,
+        f"Attendance_{work_date.isoformat()}.ods"
+    )
+
+
+# ---------------------------------------------------------
+# EXPORT OVERTIME
+# ---------------------------------------------------------
+
+@app.get("/export/overtime")
+@login_required
+def export_overtime():
+    u = current_user()
+
+    project_id = request.args.get("project_id", type=int)
+    selected_qc = request.args.get("qc_name", "").strip()
+    selected_date = parse_export_date(
+        request.args.get("ot_date")
+    )
+
+    project_id = get_export_project(project_id)
+
+    query = (
+        db.session.query(OTRecord, Project.name, User.full_name)
+        .join(Project, OTRecord.project_id == Project.id)
+        .join(User, OTRecord.submitted_by == User.id)
+    )
+
+    if project_id:
+        query = query.filter(OTRecord.project_id == project_id)
+
+    if selected_qc:
+        query = query.filter(OTRecord.qc_name == selected_qc)
+
+    if selected_date:
+        query = query.filter(OTRecord.ot_date == selected_date)
+
+    records = query.order_by(
+        OTRecord.ot_date.desc(),
+        OTRecord.created_at.desc()
+    ).all()
+
+    rows = []
+
+    for record, project_name, submitter_name in records:
+        created_at = record.created_at
+
+        if created_at and created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=PH_TZ)
+
+        rows.append({
+            "PROJECT": project_name,
+            "QC NAME": record.qc_name,
+            "OT DATE": record.ot_date,
+            "OT HOURS": record.ot_hours,
+            "REASON": record.reason,
+            "SUBMITTED BY": submitter_name,
+            "DATE SUBMITTED": (
+                created_at.astimezone(PH_TZ).strftime("%Y-%m-%d %I:%M %p")
+                if created_at else ""
+            )
+        })
+
+    columns = [
+        "PROJECT",
+        "QC NAME",
+        "OT DATE",
+        "OT HOURS",
+        "REASON",
+        "SUBMITTED BY",
+        "DATE SUBMITTED"
+    ]
+
+    dataframe = pd.DataFrame(rows, columns=columns)
+
+    return make_ods_response(
+        dataframe,
+        "Overtime_Records.ods"
+    )
 
 # =========================================================
 # ADMIN - PROJECT MANAGEMENT
