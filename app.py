@@ -92,15 +92,20 @@ class Roster(db.Model):
 
 class Performance(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+
     project_id = db.Column(
         db.Integer,
         db.ForeignKey("project.id"),
         nullable=False
     )
+
     qc_name = db.Column(db.String(160), nullable=False)
     work_date = db.Column(db.Date, nullable=False)
     manhours = db.Column(db.Float)
     workload = db.Column(db.Float, nullable=False, default=0)
+
+    qc_assigned = db.Column(db.String(255))
+    remarks = db.Column(db.Text)
 
     __table_args__ = (
         db.UniqueConstraint(
@@ -778,6 +783,7 @@ def add_cut_time(roster_id):
     ))
 
 
+
 # =========================================================
 # CSV / ODS PERFORMANCE UPLOAD
 # =========================================================
@@ -833,16 +839,21 @@ def upload_csv():
                 engine="odf"
             )
 
-        # Normalize headers so variations in capitalization/spaces are accepted.
+        # Normalize headers.
         dataframe.columns = [
             " ".join(
-                unicodedata.normalize("NFKC", str(column)).strip().upper().split()
+                unicodedata.normalize(
+                    "NFKC", str(column)
+                ).strip().upper().split()
             )
             for column in dataframe.columns
         ]
 
-        # Support the user's column name "PRESENT or ABSENT" as a status column.
-        if "PRESENT OR ABSENT" in dataframe.columns and "STATUS" not in dataframe.columns:
+        # Support PRESENT or ABSENT as STATUS.
+        if (
+            "PRESENT OR ABSENT" in dataframe.columns
+            and "STATUS" not in dataframe.columns
+        ):
             dataframe.rename(
                 columns={"PRESENT OR ABSENT": "STATUS"},
                 inplace=True
@@ -858,15 +869,18 @@ def upload_csv():
                 + ". Required columns: QC NAME, MANHOURS, WORKLOAD, DATE."
             )
 
-        # PROJECT is optional because the user selects the project in the upload form.
-        # If included in the file, it is validated against the selected project.
         count = 0
         created_roster = 0
         skipped_rows = 0
 
-        for row_number, (_, record) in enumerate(dataframe.iterrows(), start=2):
+        for row_number, (_, record) in enumerate(
+            dataframe.iterrows(), start=2
+        ):
             qc_value = record.get("QC NAME")
-            qc_name = str(qc_value).strip() if pd.notna(qc_value) else ""
+            qc_name = (
+                str(qc_value).strip()
+                if pd.notna(qc_value) else ""
+            )
 
             if not qc_name:
                 skipped_rows += 1
@@ -879,11 +893,16 @@ def upload_csv():
                     if pd.notna(project_value) else ""
                 )
 
-                if csv_project and normalize_text(csv_project) != normalize_text(project.name):
+                if (
+                    csv_project
+                    and normalize_text(csv_project)
+                    != normalize_text(project.name)
+                ):
                     raise ValueError(
-                        f"Project mismatch on row {row_number} for {qc_name}. "
-                        f"File project: '{csv_project}' | Selected project: "
-                        f"'{project.name}'. Please upload one project per file."
+                        f"Project mismatch on row {row_number} "
+                        f"for {qc_name}. File project: '{csv_project}' "
+                        f"| Selected project: '{project.name}'. "
+                        "Please upload one project per file."
                     )
 
             if "STATUS" in dataframe.columns:
@@ -895,14 +914,17 @@ def upload_csv():
 
                 if status and status not in ("PRESENT", "ABSENT"):
                     raise ValueError(
-                        f"Invalid STATUS on row {row_number} for {qc_name}. "
+                        f"Invalid STATUS on row {row_number} "
+                        f"for {qc_name}. "
                         "Allowed values are PRESENT or ABSENT."
                     )
 
             try:
                 d = parse_work_date(record.get("DATE"))
             except ValueError as exc:
-                raise ValueError(f"Row {row_number}, {qc_name}: {exc}")
+                raise ValueError(
+                    f"Row {row_number}, {qc_name}: {exc}"
+                )
 
             manhours_value = record.get("MANHOURS")
             workload_value = record.get("WORKLOAD")
@@ -915,7 +937,8 @@ def upload_csv():
                 mh = float(mh_text) if mh_text else None
             except (ValueError, TypeError):
                 raise ValueError(
-                    f"Invalid MANHOURS value on row {row_number} for {qc_name}."
+                    f"Invalid MANHOURS value on row "
+                    f"{row_number} for {qc_name}."
                 )
 
             try:
@@ -926,18 +949,34 @@ def upload_csv():
                 wl = float(wl_text) if wl_text else 0.0
             except (ValueError, TypeError):
                 raise ValueError(
-                    f"Invalid WORKLOAD value on row {row_number} for {qc_name}."
+                    f"Invalid WORKLOAD value on row "
+                    f"{row_number} for {qc_name}."
                 )
 
             if (
-                (mh is not None and (not math.isfinite(mh) or mh < 0))
+                (mh is not None and (
+                    not math.isfinite(mh) or mh < 0
+                ))
                 or not math.isfinite(wl)
                 or wl < 0
             ):
                 raise ValueError(
-                    f"Negative or invalid MANHOURS/WORKLOAD on row {row_number} "
-                    f"for {qc_name}."
+                    f"Negative or invalid MANHOURS/WORKLOAD "
+                    f"on row {row_number} for {qc_name}."
                 )
+
+            # Get QC ASSIGNED and REMARKS from CSV/ODS.
+            assigned_value = record.get("QC ASSIGNED")
+            qc_assigned = (
+                str(assigned_value).strip()
+                if pd.notna(assigned_value) else ""
+            )
+
+            remarks_value = record.get("REMARKS")
+            remarks = (
+                str(remarks_value).strip()
+                if pd.notna(remarks_value) else ""
+            )
 
             item = Performance.query.filter_by(
                 project_id=project.id,
@@ -955,6 +994,14 @@ def upload_csv():
 
             item.manhours = mh
             item.workload = wl
+
+            # Update these fields only if the columns exist in the file.
+            # This prevents older CSV/ODS files from erasing saved values.
+            if "QC ASSIGNED" in dataframe.columns:
+                item.qc_assigned = qc_assigned or None
+
+            if "REMARKS" in dataframe.columns:
+                item.remarks = remarks or None
 
             roster_item = Roster.query.filter_by(
                 project_id=project.id,
@@ -983,7 +1030,8 @@ def upload_csv():
         db.session.commit()
 
         flash(
-            f"Imported/updated {count} performance rows for {project.name}. "
+            f"Imported/updated {count} performance rows "
+            f"for {project.name}. "
             f"New roster entries: {created_roster}. "
             "Attendance was not changed by this upload.",
             "success"
@@ -992,7 +1040,10 @@ def upload_csv():
     except Exception as e:
         db.session.rollback()
         app.logger.exception("Performance file import failed")
-        flash(f"Performance upload failed: {e}", "error")
+        flash(
+            f"Performance upload failed: {e}",
+            "error"
+        )
 
     return redirect(url_for(
         "dashboard",
