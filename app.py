@@ -1124,20 +1124,24 @@ def absent_list():
 
     records = []
 
-    for item in summary.values():
-        total_days = item["total_days"]
-        absent_days = item["absent_days"]
+for item in summary.values():
+    total_days = item["total_days"]
+    absent_days = item["absent_days"]
 
-        absent_rate = (
-            absent_days / total_days * 100
-            if total_days else 0
-        )
+    # Show only QCs who have at least one ABSENT record.
+    if absent_days == 0:
+        continue
 
-        records.append({
-            "name": item["name"],
-            "project": item["project"],
-            "absent_rate": round(absent_rate, 2)
-        })
+    absent_rate = (
+        absent_days / total_days * 100
+        if total_days else 0
+    )
+
+    records.append({
+        "name": item["name"],
+        "project": item["project"],
+        "absent_rate": round(absent_rate, 2)
+    })
 
     records.sort(
         key=lambda x: (
