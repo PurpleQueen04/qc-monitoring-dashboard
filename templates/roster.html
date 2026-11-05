@@ -22,57 +22,165 @@
             <input name="qc_name" required>
         </label>
 
-        <button>Add to roster</button>
+        <button type="submit">Add to roster</button>
     </form>
 </section>
 
 <section class="card">
-    <h2>Existing QC Roster</h2>
+    <div class="roster-header">
+        <div>
+            <h2>Existing QC Roster</h2>
+            <p class="muted">Search QC names or filter by project.</p>
+        </div>
+    </div>
+
+    <div class="roster-filters">
+        <label>
+            Search QC Name
+            <input
+                type="text"
+                id="rosterSearch"
+                placeholder="Enter QC name..."
+            >
+        </label>
+
+        <label>
+            Sort by Project
+            <select id="projectFilter">
+                <option value="">All Projects</option>
+                {% for p in projects %}
+                <option value="{{ p.id }}">{{ p.name }}</option>
+                {% endfor %}
+            </select>
+        </label>
+    </div>
 
     <div class="table-wrap">
-        <table>
-            <tr>
-                <th>QC Name</th>
-                <th>Project</th>
-                <th>Active</th>
-                <th>Action</th>
-            </tr>
+        <table id="rosterTable">
+            <thead>
+                <tr>
+                    <th>QC Name</th>
+                    <th>Project</th>
+                    <th>Active</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
 
-            {% for q in roster %}
-            <tr>
-                <td>{{ q.qc_name }}</td>
-                <td>
-                    {{ q.project.name if q.project else 'No Project' }}
-                </td>
+            <tbody>
+                {% for q in roster %}
+                <tr
+                    class="roster-row"
+                    data-project="{{ q.project_id }}"
+                    data-name="{{ q.qc_name|lower }}"
+                >
+                    <td>{{ q.qc_name }}</td>
 
-                <td>
-                    {% if q.active %}
-                        <span>Active</span>
-                    {% else %}
-                        <span>Inactive</span>
-                    {% endif %}
-                </td>
+                    <td>
+                        {{ q.project.name if q.project else 'No Project' }}
+                    </td>
 
-                <td>
-                    <form method="post"
-                          action="{{ url_for('toggle_roster', roster_id=q.id) }}">
-
+                    <td>
                         {% if q.active %}
-                            <button type="submit">Deactivate</button>
+                            <span>Active</span>
                         {% else %}
-                            <button type="submit">Activate</button>
+                            <span>Inactive</span>
                         {% endif %}
+                    </td>
 
-                    </form>
-                </td>
-            </tr>
-            {% else %}
-            <tr>
-                <td colspan="4">No QC roster entries found.</td>
-            </tr>
-            {% endfor %}
+                    <td>
+                        <form method="post"
+                              action="{{ url_for('toggle_roster', roster_id=q.id) }}">
+
+                            {% if q.active %}
+                                <button type="submit">Deactivate</button>
+                            {% else %}
+                                <button type="submit">Activate</button>
+                            {% endif %}
+
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="4">No QC roster entries found.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
         </table>
     </div>
+
+    <p id="noRosterResults" class="muted" style="display: none; margin-top: 15px;">
+        No matching QC roster entries found.
+    </p>
 </section>
+
+<style>
+.roster-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(200px, 1fr));
+    gap: 15px;
+    margin: 18px 0;
+}
+
+.roster-filters label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.roster-filters input,
+.roster-filters select {
+    width: 100%;
+    box-sizing: border-box;
+}
+
+@media (max-width: 600px) {
+    .roster-filters {
+        grid-template-columns: 1fr;
+    }
+}
+</style>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const searchInput = document.getElementById("rosterSearch");
+    const projectFilter = document.getElementById("projectFilter");
+    const rows = document.querySelectorAll(".roster-row");
+    const noResults = document.getElementById("noRosterResults");
+
+    function filterRoster() {
+        const searchValue = searchInput.value.trim().toLowerCase();
+        const selectedProject = projectFilter.value;
+
+        let visibleCount = 0;
+
+        rows.forEach(function (row) {
+            const qcName = row.dataset.name || "";
+            const projectId = row.dataset.project || "";
+
+            const matchesName = qcName.includes(searchValue);
+            const matchesProject =
+                selectedProject === "" ||
+                projectId === selectedProject;
+
+            const showRow = matchesName && matchesProject;
+
+            row.style.display = showRow ? "" : "none";
+
+            if (showRow) {
+                visibleCount++;
+            }
+        });
+
+        noResults.style.display =
+            rows.length > 0 && visibleCount === 0 ? "block" : "none";
+    }
+
+    searchInput.addEventListener("input", filterRoster);
+    projectFilter.addEventListener("change", filterRoster);
+});
+</script>
 
 {% endblock %}
