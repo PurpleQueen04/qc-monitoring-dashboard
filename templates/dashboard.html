@@ -1,4 +1,4 @@
-```html
+
 {% extends "base.html" %}
 
 {% block body %}
@@ -137,7 +137,8 @@
 
         Required columns: QC NAME, MANHOURS, WORKLOAD, DATE.
 
-        Optional columns: PROJECT, STATUS or PRESENT OR ABSENT.
+        Optional columns: PROJECT, STATUS or PRESENT OR ABSENT,
+        QC ASSIGNED, REMARKS.
 
         SPEED is automatically calculated as WORKLOAD ÷ MANHOURS.
         Attendance is not changed by this upload.
@@ -149,9 +150,11 @@
             <thead>
                 <tr>
                     <th>QC NAME</th>
+                    <th>QC ASSIGNED</th>
                     <th>MANHOURS</th>
                     <th>WORKLOAD</th>
                     <th>SPEED</th>
+                    <th>REMARKS</th>
                 </tr>
             </thead>
 
@@ -159,6 +162,10 @@
                 {% for r in perf %}
                 <tr>
                     <td>{{ r.qc_name }}</td>
+
+                    <td>
+                        {{ r.qc_assigned or "—" }}
+                    </td>
 
                     <td>
                         {{ "%.2f"|format(r.manhours) if r.manhours is not none else "—" }}
@@ -175,11 +182,15 @@
                             —
                         {% endif %}
                     </td>
+
+                    <td>
+                        {{ r.remarks or "—" }}
+                    </td>
                 </tr>
 
                 {% else %}
                 <tr>
-                    <td colspan="4" class="empty">
+                    <td colspan="6" class="empty">
                         No performance records for the selected project and date.
                     </td>
                 </tr>
@@ -320,4 +331,3 @@ window.addEventListener('pageshow', function() {
 </script>
 
 {% endblock %}
-```
