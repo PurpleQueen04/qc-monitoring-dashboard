@@ -954,6 +954,7 @@ def projects_admin():
     )
 
 
+
 # =========================================================
 # ADMIN - USER MANAGEMENT
 # =========================================================
@@ -962,64 +963,203 @@ def projects_admin():
 @login_required
 @admin_required
 def users():
+    projects = Project.query.order_by(Project.name).all()
+
     if request.method == "POST":
         name = request.form.get("full_name", "").strip()
         username = request.form.get("username", "").strip()
-        password = request.form.get("password", "").strip()
+        password = request.form.get("password", "")
 
-        role = request.form.get("role", "QC")
+        role = request.form.get("role", "QC").strip()
         project_id = request.form.get("project_id", type=int)
 
-        if (
-            not name
-            or not username
-            or len(password) < 12
-            or role not in ("ADMIN", "QC")
-        ):
+        if not name or not username:
+            flash("Name and username are required.", "error")
 
-            flash(
-                "Provide name, username, valid role, and password of at least 12 characters.",
-                "error"
-            )
+        elif len(password) < 6:
+            flash("Password must be at least 6 characters.", "error")
+
+        elif role not in ("ADMIN", "QC"):
+            flash("Invalid user role.", "error")
 
         elif User.query.filter_by(username=username).first():
-
             flash("Username already exists.", "error")
 
         elif role == "QC" and not db.session.get(Project, project_id):
-
-            flash(
-                "QC user must have one assigned project.",
-                "error"
-            )
+            flash("QC user must have a valid assigned project.", "error")
 
         else:
-            db.session.add(
-                User(
-                    full_name=name,
-                    username=username,
-                    password_hash=generate_password_hash(password),
-                    role=role,
-                    assigned_project_id=(
-                        project_id if role == "QC" else None
-                    )
-                )
+            new_user = User(
+                full_name=name,
+                username=username,
+                password_hash=generate_password_hash(password),
+                role=role,
+                assigned_project_id=project_id if role == "QC" else None
             )
+
+            db.session.add(new_user)
 
             audit(
                 "USER_CREATE",
-                f"{username} | {role}"
+                f"Created user: {username} | {role} | "
+                f"Project: {project_id if role == 'QC' else 'None'}"
             )
 
             db.session.commit()
 
-            flash("User created.", "success")
+            flash("User created successfully.", "success")
+
+        return redirect(url_for("users"))
 
     return render_template(
         "users.html",
         users=User.query.order_by(User.full_name).all(),
-        projects=Project.query.order_by(Project.name).all()
+        projects=projects
     )
+
+
+# =========================================================
+# ADMIN - EDIT USER
+# =========================================================
+
+@app.route(
+    "/admin/users/<int:user_id>/edit",
+    methods=["GET", "POST"]
+)
+@login_required
+@admin_required
+def edit_user(user_id):
+    user = db.session.get(User, user_id)
+
+    if not user:
+        abort(404)
+
+    projects = Project.query.order_by(Project.name).all()
+
+    if request.method == "POST":
+        name = request.form.get("full_name", "").strip()
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        role = request.form.get("role", "").strip()
+        project_id = request.form.get("project_id", type=int)
+        active = request.form.get("active") == "1"
+
+        if not name or not username:
+            flash("Name and username are required.", "error")
+
+        elif role not in ("ADMIN", "QC"):
+            flash("Invalid user role.", "error")
+
+        elif password and len(password) < 6:
+            flash("New password must be at least 6 characters.", "error")
+
+        else:
+            duplicate = User.query.filter(
+                db.func.lower(User.username) == username.lower(),
+                User.id != user.id
+            ).first()
+
+            if duplicate:
+                flash("Username already exists.", "error")
+
+            elif role == "QC" and not db.session.get(Project, project_id):
+                flash("QC user must have a valid assigned project.", "error")
+
+            elif user.id == current_user().id and not active:
+                flash("You cannot deactivate your own account.", "error")
+
+            elif (
+                user.role == "ADMIN"
+                and user.active
+                and (role != "ADMIN" or not active)
+                and User.query.filter_by(role="ADMIN", active=True).count() <= 1
+            ):
+                flash("You cannot deactivate or demote the last active Admin.", "error")
+
+            else:
+                old_details = (
+                    f"{user.full_name} | {user.username} | {user.role} | "
+                    f"Project: {user.assigned_project_id} | Active: {user.active}"
+                )
+
+                user.full_name = name
+                user.username = username
+                user.role = role
+                user.assigned_project_id = (
+                    project_id if role == "QC" else None
+                )
+                user.active = active
+
+                if password:
+                    user.password_hash = generate_password_hash(password)
+
+                new_details = (
+                    f"{user.full_name} | {user.username} | {user.role} | "
+                    f"Project: {user.assigned_project_id} | Active: {user.active}"
+                )
+
+                audit(
+                    "USER_UPDATE",
+                    f"Updated user ID {user.id} | "
+                    f"Old: {old_details} | New: {new_details} | "
+                    f"Password changed: {'Yes' if password else 'No'}"
+                )
+
+                db.session.commit()
+
+                flash("User updated successfully.", "success")
+                return redirect(url_for("users"))
+
+    return render_template(
+        "user_edit.html",
+        user=user,
+        projects=projects
+    )
+
+
+# =========================================================
+# ADMIN - DELETE USER
+# =========================================================
+
+@app.post("/admin/users/<int:user_id>/delete")
+@login_required
+@admin_required
+def delete_user(user_id):
+    user = db.session.get(User, user_id)
+
+    if not user:
+        abort(404)
+
+    if user.id == current_user().id:
+        flash("You cannot delete your own account.", "error")
+        return redirect(url_for("users"))
+
+    if user.role == "ADMIN" and user.active:
+        active_admins = User.query.filter_by(
+            role="ADMIN",
+            active=True
+        ).count()
+
+        if active_admins <= 1:
+            flash("You cannot delete the last active Admin.", "error")
+            return redirect(url_for("users"))
+
+    # Soft delete: deactivate account instead of permanently
+    # deleting it, so existing audit and transaction records remain.
+    user.active = False
+
+    audit(
+        "USER_DELETE",
+        f"Deactivated account: {user.username} | "
+        f"{user.full_name} | Role: {user.role}"
+    )
+
+    db.session.commit()
+
+    flash("User account deactivated successfully.", "success")
+
+    return redirect(url_for("users"))
 
 
 # =========================================================
