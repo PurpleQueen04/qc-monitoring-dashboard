@@ -195,9 +195,15 @@ small {
     margin-top: 5px;
 }
 
-textarea {
-    resize: vertical;
-    margin-bottom: 18px;
+/* Reason for OT - White Background */
+textarea[name="reason"] {
+    background: #ffffff;
+    color: #111827;
+    border: 1px solid #ffffff;
+}
+
+textarea[name="reason"]::placeholder {
+    color: #6b7280;
 }
 
 .record-info {
