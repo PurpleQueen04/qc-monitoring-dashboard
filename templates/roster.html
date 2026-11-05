@@ -12,7 +12,7 @@
             Project
             <select name="project_id" required>
                 {% for p in projects %}
-                <option value="{{p.id}}">{{p.name}}</option>
+                <option value="{{ p.id }}">{{ p.name }}</option>
                 {% endfor %}
             </select>
         </label>
@@ -33,15 +33,17 @@
         <table>
             <tr>
                 <th>QC Name</th>
-                <th>Project ID</th>
+                <th>Project</th>
                 <th>Active</th>
                 <th>Action</th>
             </tr>
 
             {% for q in roster %}
             <tr>
-                <td>{{q.qc_name}}</td>
-                <td>{{q.project_id}}</td>
+                <td>{{ q.qc_name }}</td>
+                <td>
+                    {{ q.project.name if q.project else 'No Project' }}
+                </td>
 
                 <td>
                     {% if q.active %}
@@ -53,7 +55,7 @@
 
                 <td>
                     <form method="post"
-                          action="{{url_for('toggle_roster', roster_id=q.id)}}">
+                          action="{{ url_for('toggle_roster', roster_id=q.id) }}">
 
                         {% if q.active %}
                             <button type="submit">Deactivate</button>
