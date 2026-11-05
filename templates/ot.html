@@ -179,11 +179,22 @@
 <!-- OT HISTORY TABLE -->
 
 <div class="panel">
-    <div class="panel-header">
+    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
         <div>
             <h2>Overtime History</h2>
             <p>{{ records|length }} record(s) found.</p>
         </div>
+
+        <a
+            href="{{ url_for('export_overtime',
+                             project_id=selected_project,
+                             qc_name=selected_qc,
+                             ot_date=selected_date) }}"
+            class="btn-primary"
+            style="text-decoration: none;"
+        >
+            Export ODS
+        </a>
     </div>
 
     <div class="table-wrap">
@@ -366,7 +377,7 @@ select:disabled {
 
 /* Reason for OT - White Background */
 textarea[name="reason"] {
-    background: 
+    background: #ffffff;
     color: #111827;
     border: 1px solid #ffffff;
 }
