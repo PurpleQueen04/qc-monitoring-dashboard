@@ -1048,11 +1048,11 @@ def users():
 # ADMIN - ABSENT LIST
 # =========================================================
 
+
 @app.route("/admin/absent-list")
 @login_required
 @admin_required
 def absent_list():
-
     today = now_ph().date()
     first_day = today.replace(day=1)
 
@@ -1115,8 +1115,7 @@ def absent_list():
                 "absent_days": 0
             }
 
-        # All recorded statuses count:
-        # PRESENT, ABSENT, and UNDERTIME.
+        # Count all recorded attendance statuses.
         summary[key]["total_days"] += 1
 
         if row.status == "ABSENT":
@@ -1124,24 +1123,24 @@ def absent_list():
 
     records = []
 
-for item in summary.values():
-    total_days = item["total_days"]
-    absent_days = item["absent_days"]
+    for item in summary.values():
+        total_days = item["total_days"]
+        absent_days = item["absent_days"]
 
-    # Show only QCs who have at least one ABSENT record.
-    if absent_days == 0:
-        continue
+        # Display only QCs with recorded absences.
+        if absent_days == 0:
+            continue
 
-    absent_rate = (
-        absent_days / total_days * 100
-        if total_days else 0
-    )
+        absent_rate = (
+            absent_days / total_days * 100
+            if total_days else 0
+        )
 
-    records.append({
-        "name": item["name"],
-        "project": item["project"],
-        "absent_rate": round(absent_rate, 2)
-    })
+        records.append({
+            "name": item["name"],
+            "project": item["project"],
+            "absent_rate": round(absent_rate, 2)
+        })
 
     records.sort(
         key=lambda x: (
