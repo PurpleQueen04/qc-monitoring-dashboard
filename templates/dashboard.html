@@ -101,21 +101,21 @@
 <!-- QC PERFORMANCE -->
 <section class="card">
     <div class="section-head">
-    <div>
-        <p class="eyebrow">PERFORMANCE</p>
-        <h2>QC Performance</h2>
-    </div>
+        <div>
+            <p class="eyebrow">PERFORMANCE</p>
+            <h2>QC Performance</h2>
+        </div>
 
-    <a
-        href="{{ url_for('export_performance',
-                         project_id=selected,
-                         date=day.isoformat()) }}"
-        class="small"
-        style="text-decoration: none;"
-    >
-        Export ODS
-    </a>
-</div>
+        <a
+            href="{{ url_for('export_performance',
+                             project_id=selected,
+                             date=day.isoformat()) }}"
+            class="btn-primary"
+            style="text-decoration: none;"
+        >
+            Export ODS
+        </a>
+    </div>
 
     <!-- CSV / ODS UPLOAD -->
     <form
@@ -222,7 +222,7 @@
             href="{{ url_for('export_attendance',
                              project_id=selected,
                              date=day.isoformat()) }}"
-            class="small"
+            class="btn-primary"
             style="text-decoration: none;"
         >
             Export ODS
@@ -349,5 +349,21 @@ window.addEventListener('pageshow', function() {
     }
 });
 </script>
+
+<!-- EXPORT BUTTON STYLE -->
+<style>
+.btn-primary {
+    display: inline-block;
+    padding: 10px 15px;
+    border: 0;
+    border-radius: 7px;
+    cursor: pointer;
+    text-decoration: none;
+    font-weight: 600;
+    font-size: 13px;
+    background: #16a34a;
+    color: white;
+}
+</style>
 
 {% endblock %}
