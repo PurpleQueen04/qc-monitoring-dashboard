@@ -1,0 +1,205 @@
+ 
+{% extends "base.html" %}
+
+{% block body %}
+
+<div class="page-header">
+    <div>
+        <p class="eyebrow">USER MANAGEMENT</p>
+        <h1>Edit User Account</h1>
+        <p>Update user information, role, project assignment, and account status.</p>
+    </div>
+    <a href="{{ url_for('users') }}" class="btn btn-secondary">← Back to Users</a>
+</div>
+
+<div class="card edit-user-card">
+
+    <form method="POST">
+
+        <div class="form-group">
+            <label for="full_name">Full Name</label>
+            <input
+                type="text"
+                id="full_name"
+                name="full_name"
+                value="{{ user.full_name }}"
+                required
+            >
+        </div>
+
+        <div class="form-group">
+            <label for="username">Username</label>
+            <input
+                type="text"
+                id="username"
+                name="username"
+                value="{{ user.username }}"
+                required
+            >
+        </div>
+
+        <div class="form-group">
+            <label for="password">New Password</label>
+            <input
+                type="password"
+                id="password"
+                name="password"
+                minlength="6"
+                placeholder="Leave blank to keep current password"
+            >
+            <small>Leave this blank if you do not want to change the password.</small>
+        </div>
+
+        <div class="form-group">
+            <label for="role">User Role</label>
+            <select id="role" name="role" required>
+                <option value="QC" {% if user.role == "QC" %}selected{% endif %}>
+                    QC
+                </option>
+                <option value="ADMIN" {% if user.role == "ADMIN" %}selected{% endif %}>
+                    ADMIN
+                </option>
+            </select>
+        </div>
+
+        <div class="form-group" id="project-group">
+            <label for="project_id">Assigned Project / Team</label>
+            <select id="project_id" name="project_id">
+                <option value="">Select Project</option>
+
+                {% for project in projects %}
+                <option
+                    value="{{ project.id }}"
+                    {% if user.assigned_project_id == project.id %}selected{% endif %}
+                >
+                    {{ project.name }}
+                </option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label for="active">Account Status</label>
+            <select id="active" name="active" required>
+                <option value="1" {% if user.active %}selected{% endif %}>
+                    Active
+                </option>
+                <option value="0" {% if not user.active %}selected{% endif %}>
+                    Inactive
+                </option>
+            </select>
+        </div>
+
+        <div class="user-info">
+            <strong>Account ID:</strong> {{ user.id }}<br>
+            <strong>Current Role:</strong> {{ user.role }}
+        </div>
+
+        <div class="form-actions">
+            <a href="{{ url_for('users') }}" class="btn btn-secondary">
+                Cancel
+            </a>
+
+            <button type="submit" class="btn btn-primary">
+                Save Changes
+            </button>
+        </div>
+
+    </form>
+
+</div>
+
+<style>
+.edit-user-card {
+    max-width: 650px;
+    padding: 24px;
+}
+
+.form-group {
+    margin-bottom: 18px;
+}
+
+.form-group label {
+    display: block;
+    margin-bottom: 7px;
+    font-weight: 600;
+}
+
+.form-group small {
+    display: block;
+    margin-top: 6px;
+    color: var(--muted);
+}
+
+input, select {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    font: inherit;
+    background: var(--card);
+    color: inherit;
+}
+
+select option {
+    background: var(--card);
+    color: inherit;
+}
+
+.user-info {
+    padding: 14px;
+    margin-top: 20px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    line-height: 1.8;
+}
+
+.form-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 24px;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 600px) {
+    .edit-user-card {
+        padding: 16px;
+    }
+
+    .form-actions {
+        flex-direction: column-reverse;
+    }
+
+    .form-actions a,
+    .form-actions button {
+        width: 100%;
+        text-align: center;
+        box-sizing: border-box;
+    }
+}
+</style>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const roleSelect = document.getElementById("role");
+    const projectGroup = document.getElementById("project-group");
+    const projectSelect = document.getElementById("project_id");
+
+    function updateProjectVisibility() {
+        const isQC = roleSelect.value === "QC";
+
+        projectGroup.style.display = isQC ? "block" : "none";
+        projectSelect.required = isQC;
+    }
+
+    roleSelect.addEventListener("change", updateProjectVisibility);
+
+    updateProjectVisibility();
+});
+</script>
+
+{% endblock %}
