@@ -364,9 +364,15 @@ select:disabled {
     cursor: not-allowed;
 }
 
-textarea {
-    resize: vertical;
-    margin-bottom: 15px;
+/* Reason for OT - White Background */
+textarea[name="reason"] {
+    background: #ffffff;
+    color: #111827;
+    border: 1px solid #ffffff;
+}
+
+textarea[name="reason"]::placeholder {
+    color: #6b7280;
 }
 
 .btn-primary, .btn-secondary, .btn-small {
