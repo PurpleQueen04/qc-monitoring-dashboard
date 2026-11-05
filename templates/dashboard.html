@@ -101,11 +101,21 @@
 <!-- QC PERFORMANCE -->
 <section class="card">
     <div class="section-head">
-        <div>
-            <p class="eyebrow">PERFORMANCE</p>
-            <h2>QC Performance</h2>
-        </div>
+    <div>
+        <p class="eyebrow">PERFORMANCE</p>
+        <h2>QC Performance</h2>
     </div>
+
+    <a
+        href="{{ url_for('export_performance',
+                         project_id=selected,
+                         date=day.isoformat()) }}"
+        class="small"
+        style="text-decoration: none;"
+    >
+        Export ODS
+    </a>
+</div>
 
     <!-- CSV / ODS UPLOAD -->
     <form
@@ -207,6 +217,16 @@
             <p class="eyebrow">TEAM STATUS</p>
             <h2>QC Attendance List</h2>
         </div>
+
+        <a
+            href="{{ url_for('export_attendance',
+                             project_id=selected,
+                             date=day.isoformat()) }}"
+            class="small"
+            style="text-decoration: none;"
+        >
+            Export ODS
+        </a>
     </div>
 
     <div class="roster">
