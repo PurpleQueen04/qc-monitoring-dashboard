@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+
+{% block body %}
+
+<div class="page-header">
+    <div>
+        <p class="eyebrow">ADMIN MONITORING</p>
+        <h1>Absent List</h1>
+        <p>Monitor QC absence rates by selected date range.</p>
+    </div>
+</div>
+
+<div class="card absent-card">
+
+    <form method="GET" class="filter-form">
+
+        <div class="filter-field">
+            <label for="from_date">From Date</label>
+            <input
+                type="date"
+                id="from_date"
+                name="from_date"
+                value="{{ start_date.isoformat() }}"
+                required
+            >
+        </div>
+
+        <div class="filter-field">
+            <label for="to_date">To Date</label>
+            <input
+                type="date"
+                id="to_date"
+                name="to_date"
+                value="{{ end_date.isoformat() }}"
+                required
+            >
+        </div>
+
+        <div class="filter-actions">
+            <button type="submit" class="btn btn-primary">
+                Apply Filter
+            </button>
+
+            <a href="{{ url_for('absent_list') }}" class="btn btn-secondary">
+                Reset
+            </a>
+        </div>
+
+    </form>
+
+    <div class="table-heading">
+        <h3>Absent Records</h3>
+        <span>{{ records|length }} QC records</span>
+    </div>
+
+    <div class="table-responsive">
+        <table class="absent-table">
+            <thead>
+                <tr>
+                    <th>NAME</th>
+                    <th>PROJECT</th>
+                    <th class="rate-column">ABSENT RATE</th>
+                </tr>
+            </thead>
+
+            <tbody>
+                {% for record in records %}
+                <tr>
+                    <td>{{ record.name }}</td>
+                    <td>{{ record.project }}</td>
+                    <td class="rate-column">
+                        <span class="rate-value
+                            {% if record.absent_rate > 0 %}
+                                rate-warning
+                            {% endif %}
+                        ">
+                            {{ "%.2f"|format(record.absent_rate) }}%
+                        </span>
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="3" class="empty-state">
+                        No attendance records found for this date range.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+</div>
+
+<style>
+.absent-card {
+    padding: 22px;
+}
+
+.filter-form {
+    display: flex;
+    align-items: end;
+    gap: 15px;
+    flex-wrap: wrap;
+    margin-bottom: 28px;
+}
+
+.filter-field {
+    flex: 1;
+    min-width: 180px;
+}
+
+.filter-field label {
+    display: block;
+    margin-bottom: 7px;
+    font-weight: 600;
+}
+
+.filter-field input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 11px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--card);
+    color: inherit;
+    font: inherit;
+}
+
+.filter-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.table-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.table-heading h3 {
+    margin: 0;
+}
+
+.table-heading span {
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.table-responsive {
+    width: 100%;
+    overflow-x: auto;
+}
+
+.absent-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.absent-table th,
+.absent-table td {
+    padding: 13px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+}
+
+.absent-table th {
+    color: var(--muted);
+    font-size: 12px;
+    letter-spacing: .04em;
+}
+
+.absent-table .rate-column {
+    text-align: right;
+}
+
+.rate-value {
+    font-weight: 600;
+}
+
+.rate-warning {
+    color: #dc6b45;
+}
+
+.empty-state {
+    text-align: center !important;
+    color: var(--muted);
+    padding: 30px !important;
+}
+
+@media (max-width: 600px) {
+    .absent-card {
+        padding: 15px;
+    }
+
+    .filter-form {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .filter-field {
+        width: 100%;
+    }
+
+    .filter-actions {
+        width: 100%;
+    }
+
+    .filter-actions a,
+    .filter-actions button {
+        flex: 1;
+        text-align: center;
+    }
+}
+</style>
+
+{% endblock %}
