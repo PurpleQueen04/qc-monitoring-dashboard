@@ -1,9 +1,11 @@
-
 import os
 import csv
 import io
 import secrets
 import math
+import unicodedata
+
+import pandas as pd
 
 from datetime import datetime, date, time
 from functools import wraps
@@ -71,26 +73,21 @@ class Project(db.Model):
     name = db.Column(db.String(120), unique=True, nullable=False)
 
 
-
 class Roster(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-
     project_id = db.Column(
         db.Integer,
         db.ForeignKey("project.id"),
         nullable=False
     )
-
     qc_name = db.Column(db.String(160), nullable=False)
     active = db.Column(db.Boolean, default=True, nullable=False)
 
-    # Allows access to the actual Project name
     project = db.relationship("Project", backref="rosters")
 
     __table_args__ = (
         db.UniqueConstraint("project_id", "qc_name"),
     )
-
 
 
 class Performance(db.Model):
@@ -164,30 +161,25 @@ class CutTime(db.Model):
 
 class OTRecord(db.Model):
     id = db.Column(db.Integer, primary_key=True)
-
     project_id = db.Column(
         db.Integer,
         db.ForeignKey("project.id"),
         nullable=False
     )
-
     qc_name = db.Column(db.String(160), nullable=False)
     ot_date = db.Column(db.Date, nullable=False)
     ot_hours = db.Column(db.Float, nullable=False)
     reason = db.Column(db.Text, nullable=False)
-
     submitted_by = db.Column(
         db.Integer,
         db.ForeignKey("user.id"),
         nullable=False
     )
-
     created_at = db.Column(
         db.DateTime(timezone=True),
         default=now_ph,
         nullable=False
     )
-
     updated_at = db.Column(
         db.DateTime(timezone=True),
         default=now_ph,
@@ -195,7 +187,6 @@ class OTRecord(db.Model):
     )
 
     project = db.relationship("Project")
-
     submitter = db.relationship(
         "User",
         foreign_keys=[submitted_by]
@@ -287,6 +278,49 @@ def project_or_404(project_id):
     return project
 
 
+def normalize_text(value):
+    """Normalize project/header text to avoid whitespace/case mismatches."""
+    value = unicodedata.normalize("NFKC", str(value or ""))
+    return " ".join(value.split()).casefold()
+
+
+def parse_work_date(value):
+    """Accept common CSV dates and ODS date/datetime values."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        raise ValueError("DATE is required.")
+
+    if isinstance(value, (datetime, date)):
+        return value.date() if isinstance(value, datetime) else value
+
+    text_value = str(value).strip()
+
+    if not text_value:
+        raise ValueError("DATE is required.")
+
+    # Handles ODS/Pandas values such as 2026-11-05 00:00:00.
+    try:
+        return datetime.fromisoformat(text_value).date()
+    except ValueError:
+        pass
+
+    for fmt in (
+        "%m/%d/%y",
+        "%m/%d/%Y",
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%m-%d-%Y",
+    ):
+        try:
+            return datetime.strptime(text_value, fmt).date()
+        except ValueError:
+            continue
+
+    try:
+        return date.fromisoformat(text_value[:10])
+    except ValueError:
+        raise ValueError(f"Invalid DATE value: {text_value}")
+
+
 # =========================================================
 # TEMPORARY OT DATABASE SETUP
 # =========================================================
@@ -302,7 +336,6 @@ def setup_ot_table():
     try:
         db.create_all()
         db.session.commit()
-
         flash("OT database table created successfully!", "success")
 
     except Exception:
@@ -486,7 +519,6 @@ def login():
         if u and check_password_hash(u.password_hash, password):
             session.clear()
             session["user_id"] = u.id
-
             return redirect(url_for("dashboard"))
 
         flash("Invalid username or password.", "error")
@@ -536,7 +568,7 @@ def dashboard():
 
     try:
         day = date.fromisoformat(work_date)
-    except ValueError:
+    except (ValueError, TypeError):
         day = now_ph().date()
 
     roster = (
@@ -568,11 +600,7 @@ def dashboard():
         if a.status in ("PRESENT", "UNDERTIME")
     )
 
-    absent = sum(
-        1 for a in ats
-        if a.status == "ABSENT"
-    )
-
+    absent = sum(1 for a in ats if a.status == "ABSENT")
     total = present + absent
     workload = sum(x.workload for x in perf)
 
@@ -582,14 +610,9 @@ def dashboard():
         if x.manhours and x.manhours > 0
     ]
 
-    avg_speed = (
-        sum(speeds) / len(speeds)
-        if speeds else None
-    )
+    avg_speed = sum(speeds) / len(speeds) if speeds else None
 
-    attendance_by_roster = {
-        a.roster_id: a for a in ats
-    }
+    attendance_by_roster = {a.roster_id: a for a in ats}
 
     return render_template(
         "dashboard.html",
@@ -621,9 +644,7 @@ def update_attendance(roster_id):
         abort(403)
 
     try:
-        work_date = date.fromisoformat(
-            request.form.get("work_date", "")
-        )
+        work_date = date.fromisoformat(request.form.get("work_date", ""))
     except (ValueError, TypeError):
         flash("Invalid attendance date.", "error")
         return redirect(url_for("dashboard"))
@@ -633,9 +654,7 @@ def update_attendance(roster_id):
     if status not in ("PRESENT", "ABSENT", "UNDERTIME"):
         abort(400)
 
-    time_left = request.form.get(
-        "time_left", ""
-    ).strip() or None
+    time_left = request.form.get("time_left", "").strip() or None
 
     if status == "UNDERTIME" and not time_left:
         flash("Time Left is required for UNDERTIME.", "error")
@@ -665,11 +684,7 @@ def update_attendance(roster_id):
     a.time_left = time_left
     a.updated_by = current_user().id
 
-    audit(
-        "ATTENDANCE_UPDATE",
-        f"{roster.qc_name} | {work_date} | {status}"
-    )
-
+    audit("ATTENDANCE_UPDATE", f"{roster.qc_name} | {work_date} | {status}")
     db.session.commit()
 
     flash("Attendance saved.", "success")
@@ -694,9 +709,7 @@ def add_cut_time(roster_id):
         abort(403)
 
     try:
-        work_date = date.fromisoformat(
-            request.form.get("work_date", "")
-        )
+        work_date = date.fromisoformat(request.form.get("work_date", ""))
     except (ValueError, TypeError):
         flash("Invalid cut-time date.", "error")
         return redirect(url_for("dashboard"))
@@ -717,11 +730,7 @@ def add_cut_time(roster_id):
             raise ValueError()
 
     except ValueError:
-        flash(
-            "Enter valid different Time Out and Time In values.",
-            "error"
-        )
-
+        flash("Enter valid different Time Out and Time In values.", "error")
         return redirect(url_for(
             "dashboard",
             project_id=roster.project_id,
@@ -741,7 +750,6 @@ def add_cut_time(roster_id):
             status="PRESENT",
             updated_by=current_user().id
         )
-
         db.session.add(a)
         db.session.flush()
 
@@ -757,10 +765,8 @@ def add_cut_time(roster_id):
 
     audit(
         "CUT_TIME_ADD",
-        f"{roster.qc_name} | {work_date} | "
-        f"{out_s}-{in_s} | {mins} minutes"
+        f"{roster.qc_name} | {work_date} | {out_s}-{in_s} | {mins} minutes"
     )
-
     db.session.commit()
 
     flash("Cut-time session added.", "success")
@@ -773,7 +779,7 @@ def add_cut_time(roster_id):
 
 
 # =========================================================
-# CSV PERFORMANCE UPLOAD
+# CSV / ODS PERFORMANCE UPLOAD
 # =========================================================
 
 @app.post("/upload")
@@ -781,119 +787,168 @@ def add_cut_time(roster_id):
 def upload_csv():
     project_id = request.form.get("project_id", type=int)
 
-    project = project_or_404(project_id)
+    try:
+        project = project_or_404(project_id)
+    except Exception:
+        db.session.rollback()
+        raise
 
     f = request.files.get("file")
 
-    if not f or not f.filename.lower().endswith(".csv"):
-        flash("Please select a CSV file.", "error")
+    if not f or not f.filename:
+        flash("Please select a CSV or ODS file.", "error")
+        return redirect(url_for("dashboard", project_id=project.id))
 
-        return redirect(url_for(
-            "dashboard",
-            project_id=project.id
-        ))
+    filename = secure_filename(f.filename)
+    extension = os.path.splitext(filename)[1].lower()
+
+    if extension not in (".csv", ".ods"):
+        flash("Only CSV and ODS files are accepted.", "error")
+        return redirect(url_for("dashboard", project_id=project.id))
 
     try:
-        raw_data = f.stream.read()
+        raw_data = f.read()
 
-        try:
-            text = raw_data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            try:
-                text = raw_data.decode("cp1252")
-            except UnicodeDecodeError:
-                text = raw_data.decode("latin-1")
+        if not raw_data:
+            raise ValueError("The uploaded file is empty.")
 
-        reader = csv.DictReader(io.StringIO(text))
+        if extension == ".csv":
+            decoded = None
 
-        required = {
-            "QC NAME",
-            "MANHOURS",
-            "WORKLOAD",
-            "PROJECT",
-            "DATE"
-        }
+            for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+                try:
+                    decoded = raw_data.decode(encoding)
+                    break
+                except UnicodeDecodeError:
+                    continue
 
-        headers = {
-            h.strip().upper()
-            for h in (reader.fieldnames or [])
-        }
+            if decoded is None:
+                raise ValueError("Unable to read CSV encoding.")
 
-        if not required.issubset(headers):
-            raise ValueError(
-                "CSV must contain QC NAME, MANHOURS, WORKLOAD, PROJECT, DATE."
+            dataframe = pd.read_csv(io.StringIO(decoded), dtype=str)
+
+        else:
+            dataframe = pd.read_excel(
+                io.BytesIO(raw_data),
+                engine="odf"
             )
 
+        # Normalize headers so variations in capitalization/spaces are accepted.
+        dataframe.columns = [
+            " ".join(
+                unicodedata.normalize("NFKC", str(column)).strip().upper().split()
+            )
+            for column in dataframe.columns
+        ]
+
+        # Support the user's column name "PRESENT or ABSENT" as a status column.
+        if "PRESENT OR ABSENT" in dataframe.columns and "STATUS" not in dataframe.columns:
+            dataframe.rename(
+                columns={"PRESENT OR ABSENT": "STATUS"},
+                inplace=True
+            )
+
+        required = {"QC NAME", "MANHOURS", "WORKLOAD", "DATE"}
+        missing = required - set(dataframe.columns)
+
+        if missing:
+            raise ValueError(
+                "Missing required column(s): "
+                + ", ".join(sorted(missing))
+                + ". Required columns: QC NAME, MANHOURS, WORKLOAD, DATE."
+            )
+
+        # PROJECT is optional because the user selects the project in the upload form.
+        # If included in the file, it is validated against the selected project.
         count = 0
+        created_roster = 0
+        skipped_rows = 0
 
-        for raw in reader:
-            row = {
-                k.strip().upper(): (v or "").strip()
-                for k, v in raw.items()
-                if k
-            }
+        for row_number, (_, record) in enumerate(dataframe.iterrows(), start=2):
+            qc_value = record.get("QC NAME")
+            qc_name = str(qc_value).strip() if pd.notna(qc_value) else ""
 
-            if not row.get("QC NAME"):
+            if not qc_name:
+                skipped_rows += 1
                 continue
 
-            if row.get("PROJECT", "").casefold() != project.name.casefold():
-                raise ValueError(
-                    f"Project mismatch for {row['QC NAME']}. "
-                    "Upload one project per file."
+            if "PROJECT" in dataframe.columns:
+                project_value = record.get("PROJECT")
+                csv_project = (
+                    str(project_value).strip()
+                    if pd.notna(project_value) else ""
                 )
 
-            date_value = row.get("DATE", "").strip()
+                if csv_project and normalize_text(csv_project) != normalize_text(project.name):
+                    raise ValueError(
+                        f"Project mismatch on row {row_number} for {qc_name}. "
+                        f"File project: '{csv_project}' | Selected project: "
+                        f"'{project.name}'. Please upload one project per file."
+                    )
+
+            if "STATUS" in dataframe.columns:
+                status_value = record.get("STATUS")
+                status = (
+                    str(status_value).strip().upper()
+                    if pd.notna(status_value) else ""
+                )
+
+                if status and status not in ("PRESENT", "ABSENT"):
+                    raise ValueError(
+                        f"Invalid STATUS on row {row_number} for {qc_name}. "
+                        "Allowed values are PRESENT or ABSENT."
+                    )
 
             try:
-                d = datetime.strptime(
-                    date_value, "%m/%d/%y"
-                ).date()
-            except ValueError:
-                try:
-                    d = datetime.strptime(
-                        date_value, "%m/%d/%Y"
-                    ).date()
-                except ValueError:
-                    d = date.fromisoformat(date_value)
+                d = parse_work_date(record.get("DATE"))
+            except ValueError as exc:
+                raise ValueError(f"Row {row_number}, {qc_name}: {exc}")
 
-            manhours_value = row.get("MANHOURS", "").strip()
-            workload_value = row.get("WORKLOAD", "").strip()
+            manhours_value = record.get("MANHOURS")
+            workload_value = record.get("WORKLOAD")
 
-            # MANHOURS validation
             try:
-                mh = float(manhours_value) if manhours_value else None
-            except ValueError:
-                mh = None
-
-            # WORKLOAD validation
-            try:
-                wl = float(workload_value) if workload_value else 0.0
-            except ValueError:
+                mh_text = (
+                    str(manhours_value).strip()
+                    if pd.notna(manhours_value) else ""
+                )
+                mh = float(mh_text) if mh_text else None
+            except (ValueError, TypeError):
                 raise ValueError(
-                    f"Invalid WORKLOAD value for {row['QC NAME']}."
+                    f"Invalid MANHOURS value on row {row_number} for {qc_name}."
+                )
+
+            try:
+                wl_text = (
+                    str(workload_value).strip()
+                    if pd.notna(workload_value) else ""
+                )
+                wl = float(wl_text) if wl_text else 0.0
+            except (ValueError, TypeError):
+                raise ValueError(
+                    f"Invalid WORKLOAD value on row {row_number} for {qc_name}."
                 )
 
             if (
-                (mh is not None and (
-                    not math.isfinite(mh) or mh < 0
-                ))
+                (mh is not None and (not math.isfinite(mh) or mh < 0))
                 or not math.isfinite(wl)
                 or wl < 0
             ):
                 raise ValueError(
-                    "Invalid or negative MANHOURS/WORKLOAD values."
+                    f"Negative or invalid MANHOURS/WORKLOAD on row {row_number} "
+                    f"for {qc_name}."
                 )
 
             item = Performance.query.filter_by(
                 project_id=project.id,
-                qc_name=row["QC NAME"],
+                qc_name=qc_name,
                 work_date=d
             ).first()
 
             if not item:
                 item = Performance(
                     project_id=project.id,
-                    qc_name=row["QC NAME"],
+                    qc_name=qc_name,
                     work_date=d
                 )
                 db.session.add(item)
@@ -901,37 +956,43 @@ def upload_csv():
             item.manhours = mh
             item.workload = wl
 
-            if not Roster.query.filter_by(
+            roster_item = Roster.query.filter_by(
                 project_id=project.id,
-                qc_name=row["QC NAME"]
-            ).first():
+                qc_name=qc_name
+            ).first()
 
+            if not roster_item:
                 db.session.add(
                     Roster(
                         project_id=project.id,
-                        qc_name=row["QC NAME"]
+                        qc_name=qc_name
                     )
                 )
+                created_roster += 1
 
             count += 1
 
         audit(
-            "CSV_IMPORT",
-            f"{secure_filename(f.filename)} | "
-            f"{project.name} | {count} rows (upsert)"
+            "PERFORMANCE_IMPORT",
+            f"{filename} | {project.name} | "
+            f"{count} performance rows (upsert) | "
+            f"{created_roster} roster entries created | "
+            f"{skipped_rows} blank QC rows skipped"
         )
 
         db.session.commit()
 
         flash(
-            f"Imported/updated {count} performance rows. "
-            "Attendance was not changed.",
+            f"Imported/updated {count} performance rows for {project.name}. "
+            f"New roster entries: {created_roster}. "
+            "Attendance was not changed by this upload.",
             "success"
         )
 
     except Exception as e:
         db.session.rollback()
-        flash(f"CSV import failed: {e}", "error")
+        app.logger.exception("Performance file import failed")
+        flash(f"Performance upload failed: {e}", "error")
 
     return redirect(url_for(
         "dashboard",
@@ -956,37 +1017,20 @@ def projects_admin():
         elif Project.query.filter(
             db.func.lower(Project.name) == name.lower()
         ).first():
-
             flash("This project already exists.", "error")
 
         else:
             project = Project(name=name)
-
             db.session.add(project)
-
-            audit(
-                "PROJECT_CREATE",
-                f"Created project: {name}"
-            )
-
+            audit("PROJECT_CREATE", f"Created project: {name}")
             db.session.commit()
-
-            flash(
-                f"Project {name} created successfully.",
-                "success"
-            )
+            flash(f"Project {name} created successfully.", "success")
 
         return redirect(url_for("projects_admin"))
 
-    projects = Project.query.order_by(
-        Project.name
-    ).all()
+    projects = Project.query.order_by(Project.name).all()
 
-    return render_template(
-        "projects.html",
-        projects=projects
-    )
-
+    return render_template("projects.html", projects=projects)
 
 
 # =========================================================
@@ -1003,25 +1047,19 @@ def users():
         name = request.form.get("full_name", "").strip()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-
         role = request.form.get("role", "QC").strip()
         project_id = request.form.get("project_id", type=int)
 
         if not name or not username:
             flash("Name and username are required.", "error")
-
         elif len(password) < 6:
             flash("Password must be at least 6 characters.", "error")
-
         elif role not in ("ADMIN", "QC"):
             flash("Invalid user role.", "error")
-
         elif User.query.filter_by(username=username).first():
             flash("Username already exists.", "error")
-
         elif role == "QC" and not db.session.get(Project, project_id):
             flash("QC user must have a valid assigned project.", "error")
-
         else:
             new_user = User(
                 full_name=name,
@@ -1030,17 +1068,13 @@ def users():
                 role=role,
                 assigned_project_id=project_id if role == "QC" else None
             )
-
             db.session.add(new_user)
-
             audit(
                 "USER_CREATE",
                 f"Created user: {username} | {role} | "
                 f"Project: {project_id if role == 'QC' else 'None'}"
             )
-
             db.session.commit()
-
             flash("User created successfully.", "success")
 
         return redirect(url_for("users"))
@@ -1051,10 +1085,10 @@ def users():
         projects=projects
     )
 
+
 # =========================================================
 # ADMIN - ABSENT LIST
 # =========================================================
-
 
 @app.route("/admin/absent-list")
 @login_required
@@ -1067,24 +1101,14 @@ def absent_list():
     to_value = request.args.get("to_date", "")
 
     try:
-        start_date = (
-            date.fromisoformat(from_value)
-            if from_value else first_day
-        )
-
-        end_date = (
-            date.fromisoformat(to_value)
-            if to_value else today
-        )
+        start_date = date.fromisoformat(from_value) if from_value else first_day
+        end_date = date.fromisoformat(to_value) if to_value else today
 
         if start_date > end_date:
             raise ValueError()
 
     except ValueError:
-        flash(
-            "Invalid date range. Please select valid dates.",
-            "error"
-        )
+        flash("Invalid date range. Please select valid dates.", "error")
         start_date = first_day
         end_date = today
 
@@ -1094,14 +1118,8 @@ def absent_list():
             Project.name.label("project_name"),
             Attendance.status
         )
-        .join(
-            Roster,
-            Attendance.roster_id == Roster.id
-        )
-        .join(
-            Project,
-            Attendance.project_id == Project.id
-        )
+        .join(Roster, Attendance.roster_id == Roster.id)
+        .join(Project, Attendance.project_id == Project.id)
         .filter(
             Attendance.work_date >= start_date,
             Attendance.work_date <= end_date
@@ -1122,7 +1140,7 @@ def absent_list():
                 "absent_days": 0
             }
 
-        # Count all recorded attendance statuses.
+        # Denominator counts all saved statuses: PRESENT, ABSENT, UNDERTIME.
         summary[key]["total_days"] += 1
 
         if row.status == "ABSENT":
@@ -1134,14 +1152,11 @@ def absent_list():
         total_days = item["total_days"]
         absent_days = item["absent_days"]
 
-        # Display only QCs with recorded absences.
+        # Show only QCs with at least one ABSENT record in the selected range.
         if absent_days == 0:
             continue
 
-        absent_rate = (
-            absent_days / total_days * 100
-            if total_days else 0
-        )
+        absent_rate = absent_days / total_days * 100 if total_days else 0
 
         records.append({
             "name": item["name"],
@@ -1149,12 +1164,7 @@ def absent_list():
             "absent_rate": round(absent_rate, 2)
         })
 
-    records.sort(
-        key=lambda x: (
-            -x["absent_rate"],
-            x["name"].lower()
-        )
-    )
+    records.sort(key=lambda x: (-x["absent_rate"], x["name"].lower()))
 
     return render_template(
         "absent_list.html",
@@ -1168,10 +1178,7 @@ def absent_list():
 # ADMIN - EDIT USER
 # =========================================================
 
-@app.route(
-    "/admin/users/<int:user_id>/edit",
-    methods=["GET", "POST"]
-)
+@app.route("/admin/users/<int:user_id>/edit", methods=["GET", "POST"])
 @login_required
 @admin_required
 def edit_user(user_id):
@@ -1186,20 +1193,16 @@ def edit_user(user_id):
         name = request.form.get("full_name", "").strip()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-
         role = request.form.get("role", "").strip()
         project_id = request.form.get("project_id", type=int)
         active = request.form.get("active") == "1"
 
         if not name or not username:
             flash("Name and username are required.", "error")
-
         elif role not in ("ADMIN", "QC"):
             flash("Invalid user role.", "error")
-
         elif password and len(password) < 6:
             flash("New password must be at least 6 characters.", "error")
-
         else:
             duplicate = User.query.filter(
                 db.func.lower(User.username) == username.lower(),
@@ -1208,13 +1211,10 @@ def edit_user(user_id):
 
             if duplicate:
                 flash("Username already exists.", "error")
-
             elif role == "QC" and not db.session.get(Project, project_id):
                 flash("QC user must have a valid assigned project.", "error")
-
             elif user.id == current_user().id and not active:
                 flash("You cannot deactivate your own account.", "error")
-
             elif (
                 user.role == "ADMIN"
                 and user.active
@@ -1222,7 +1222,6 @@ def edit_user(user_id):
                 and User.query.filter_by(role="ADMIN", active=True).count() <= 1
             ):
                 flash("You cannot deactivate or demote the last active Admin.", "error")
-
             else:
                 old_details = (
                     f"{user.full_name} | {user.username} | {user.role} | "
@@ -1232,9 +1231,7 @@ def edit_user(user_id):
                 user.full_name = name
                 user.username = username
                 user.role = role
-                user.assigned_project_id = (
-                    project_id if role == "QC" else None
-                )
+                user.assigned_project_id = project_id if role == "QC" else None
                 user.active = active
 
                 if password:
@@ -1247,25 +1244,19 @@ def edit_user(user_id):
 
                 audit(
                     "USER_UPDATE",
-                    f"Updated user ID {user.id} | "
-                    f"Old: {old_details} | New: {new_details} | "
+                    f"Updated user ID {user.id} | Old: {old_details} | "
+                    f"New: {new_details} | "
                     f"Password changed: {'Yes' if password else 'No'}"
                 )
-
                 db.session.commit()
-
                 flash("User updated successfully.", "success")
                 return redirect(url_for("users"))
 
-    return render_template(
-        "user_edit.html",
-        user=user,
-        projects=projects
-    )
+    return render_template("user_edit.html", user=user, projects=projects)
 
 
 # =========================================================
-# ADMIN - DELETE USER
+# ADMIN - DELETE USER (SOFT DELETE)
 # =========================================================
 
 @app.post("/admin/users/<int:user_id>/delete")
@@ -1282,29 +1273,19 @@ def delete_user(user_id):
         return redirect(url_for("users"))
 
     if user.role == "ADMIN" and user.active:
-        active_admins = User.query.filter_by(
-            role="ADMIN",
-            active=True
-        ).count()
-
+        active_admins = User.query.filter_by(role="ADMIN", active=True).count()
         if active_admins <= 1:
             flash("You cannot delete the last active Admin.", "error")
             return redirect(url_for("users"))
 
-    # Soft delete: deactivate account instead of permanently
-    # deleting it, so existing audit and transaction records remain.
     user.active = False
-
     audit(
         "USER_DELETE",
-        f"Deactivated account: {user.username} | "
-        f"{user.full_name} | Role: {user.role}"
+        f"Deactivated account: {user.username} | {user.full_name} | Role: {user.role}"
     )
-
     db.session.commit()
 
     flash("User account deactivated successfully.", "success")
-
     return redirect(url_for("users"))
 
 
@@ -1321,35 +1302,13 @@ def roster_admin():
         name = request.form.get("qc_name", "").strip()
 
         if not db.session.get(Project, project_id) or not name:
-            flash(
-                "Choose a project and enter a QC name.",
-                "error"
-            )
-
-        elif Roster.query.filter_by(
-            project_id=project_id,
-            qc_name=name
-        ).first():
-            flash(
-                "QC already exists in this project.",
-                "error"
-            )
-
+            flash("Choose a project and enter a QC name.", "error")
+        elif Roster.query.filter_by(project_id=project_id, qc_name=name).first():
+            flash("QC already exists in this project.", "error")
         else:
-            db.session.add(
-                Roster(
-                    project_id=project_id,
-                    qc_name=name
-                )
-            )
-
-            audit(
-                "ROSTER_ADD",
-                f"{name} | project {project_id}"
-            )
-
+            db.session.add(Roster(project_id=project_id, qc_name=name))
+            audit("ROSTER_ADD", f"{name} | project {project_id}")
             db.session.commit()
-
             flash("QC added to roster.", "success")
 
         return redirect(url_for("roster_admin"))
@@ -1371,23 +1330,13 @@ def toggle_roster(roster_id):
         abort(404)
 
     project_or_404(q.project_id)
-
     q.active = not q.active
-
     status = "Active" if q.active else "Inactive"
 
-    audit(
-        "ROSTER_STATUS_UPDATE",
-        f"{q.qc_name} changed to {status}"
-    )
-
+    audit("ROSTER_STATUS_UPDATE", f"{q.qc_name} changed to {status}")
     db.session.commit()
 
-    flash(
-        f"{q.qc_name} is now {status}.",
-        "success"
-    )
-
+    flash(f"{q.qc_name} is now {status}.", "success")
     return redirect(url_for("roster_admin"))
 
 
@@ -1413,23 +1362,17 @@ def ot_records():
             return redirect(url_for("ot_records"))
 
         if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
-            flash(
-                "OT hours must be greater than 0 and not more than 24.",
-                "error"
-            )
+            flash("OT hours must be greater than 0 and not more than 24.", "error")
             return redirect(url_for("ot_records"))
 
         if not qc_name or not reason:
             flash("QC Name and Reason for OT are required.", "error")
             return redirect(url_for("ot_records"))
 
-        # QC accounts are restricted to their assigned project.
         if u.role == "QC":
             project_id = u.assigned_project_id
-
             if not project_id:
                 abort(403)
-
         else:
             project_id = request.form.get("project_id", type=int)
 
@@ -1438,13 +1381,11 @@ def ot_records():
         if not project:
             abort(403)
 
-        # Verify that the QC belongs to the selected project.
         roster_query = Roster.query.filter_by(
             project_id=project_id,
             qc_name=qc_name
         )
 
-        # QC users can submit OT only for active team members.
         if u.role == "QC":
             roster_query = roster_query.filter_by(active=True)
 
@@ -1459,22 +1400,16 @@ def ot_records():
             reason=reason,
             submitted_by=u.id
         )
-
         db.session.add(record)
 
         audit(
             "OT_CREATE",
             f"{qc_name} | {ot_date} | {ot_hours} hours | {project.name}"
         )
-
         db.session.commit()
 
         flash("OT record submitted successfully.", "success")
         return redirect(url_for("ot_records"))
-
-    # -----------------------------------------------------
-    # RECORD VISIBILITY
-    # -----------------------------------------------------
 
     query = OTRecord.query
 
@@ -1483,16 +1418,13 @@ def ot_records():
             abort(403)
 
         selected_project = u.assigned_project_id
-
         project = db.session.get(Project, selected_project)
         projects = [project] if project else []
 
         if not project:
             abort(403)
 
-        query = query.filter_by(
-            project_id=selected_project
-        )
+        query = query.filter_by(project_id=selected_project)
 
         roster = Roster.query.filter_by(
             project_id=selected_project,
@@ -1501,57 +1433,28 @@ def ot_records():
 
     else:
         projects = Project.query.order_by(Project.name).all()
-
-        selected_project = request.args.get(
-            "project_id",
-            type=int
-        )
-
+        selected_project = request.args.get("project_id", type=int)
         roster_query = Roster.query
 
         if selected_project:
             if not db.session.get(Project, selected_project):
                 abort(404)
 
-            query = query.filter_by(
-                project_id=selected_project
-            )
+            query = query.filter_by(project_id=selected_project)
+            roster_query = roster_query.filter_by(project_id=selected_project)
 
-            roster_query = roster_query.filter_by(
-                project_id=selected_project
-            )
+        roster = roster_query.order_by(Roster.qc_name).all()
 
-        roster = roster_query.order_by(
-            Roster.qc_name
-        ).all()
-
-    # -----------------------------------------------------
-    # FILTERS
-    # -----------------------------------------------------
-
-    selected_qc = request.args.get(
-        "qc_name",
-        ""
-    ).strip()
-
-    selected_date = request.args.get(
-        "ot_date",
-        ""
-    ).strip()
+    selected_qc = request.args.get("qc_name", "").strip()
+    selected_date = request.args.get("ot_date", "").strip()
 
     if selected_qc:
-        query = query.filter_by(
-            qc_name=selected_qc
-        )
+        query = query.filter_by(qc_name=selected_qc)
 
     if selected_date:
         try:
             filter_date = date.fromisoformat(selected_date)
-
-            query = query.filter_by(
-                ot_date=filter_date
-            )
-
+            query = query.filter_by(ot_date=filter_date)
         except ValueError:
             flash("Invalid date filter.", "error")
             selected_date = ""
@@ -1561,19 +1464,10 @@ def ot_records():
         OTRecord.created_at.desc()
     ).all()
 
-    total_hours = sum(
-        record.ot_hours for record in records
-    )
+    total_hours = sum(record.ot_hours for record in records)
+    qc_count = len({record.qc_name for record in records})
 
-    qc_count = len({
-        record.qc_name for record in records
-    })
-
-    # All roster entries are passed for the Admin add-form dropdown.
-    # The template filters these options using each QC's project_id.
-    all_rosters = Roster.query.order_by(
-        Roster.qc_name
-    ).all()
+    all_rosters = Roster.query.order_by(Roster.qc_name).all()
 
     return render_template(
         "ot.html",
@@ -1593,10 +1487,7 @@ def ot_records():
 # ADMIN - EDIT OT RECORD
 # =========================================================
 
-@app.route(
-    "/admin/ot/<int:ot_id>/edit",
-    methods=["GET", "POST"]
-)
+@app.route("/admin/ot/<int:ot_id>/edit", methods=["GET", "POST"])
 @login_required
 @admin_required
 def edit_ot(ot_id):
@@ -1605,59 +1496,30 @@ def edit_ot(ot_id):
     if not record:
         abort(404)
 
-    project = db.session.get(
-        Project,
-        record.project_id
-    )
+    project = db.session.get(Project, record.project_id)
 
     if not project:
         abort(404)
 
     if request.method == "POST":
-        qc_name = request.form.get(
-            "qc_name",
-            ""
-        ).strip()
-
-        reason = request.form.get(
-            "reason",
-            ""
-        ).strip()
+        qc_name = request.form.get("qc_name", "").strip()
+        reason = request.form.get("reason", "").strip()
 
         try:
-            ot_date = date.fromisoformat(
-                request.form.get("ot_date", "")
-            )
-
-            ot_hours = float(
-                request.form.get("ot_hours", "")
-            )
-
+            ot_date = date.fromisoformat(request.form.get("ot_date", ""))
+            ot_hours = float(request.form.get("ot_hours", ""))
         except (ValueError, TypeError):
             flash("Enter a valid OT date and OT hours.", "error")
-            return redirect(url_for(
-                "edit_ot",
-                ot_id=record.id
-            ))
+            return redirect(url_for("edit_ot", ot_id=record.id))
 
         if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
-            flash(
-                "OT hours must be greater than 0 and not more than 24.",
-                "error"
-            )
-            return redirect(url_for(
-                "edit_ot",
-                ot_id=record.id
-            ))
+            flash("OT hours must be greater than 0 and not more than 24.", "error")
+            return redirect(url_for("edit_ot", ot_id=record.id))
 
         if not qc_name or not reason:
             flash("QC Name and Reason are required.", "error")
-            return redirect(url_for(
-                "edit_ot",
-                ot_id=record.id
-            ))
+            return redirect(url_for("edit_ot", ot_id=record.id))
 
-        # QC must belong to the original project.
         if not Roster.query.filter_by(
             project_id=record.project_id,
             qc_name=qc_name
@@ -1665,8 +1527,7 @@ def edit_ot(ot_id):
             abort(403)
 
         old_details = (
-            f"{record.qc_name} | {record.ot_date} | "
-            f"{record.ot_hours} hours"
+            f"{record.qc_name} | {record.ot_date} | {record.ot_hours} hours"
         )
 
         record.qc_name = qc_name
@@ -1679,7 +1540,6 @@ def edit_ot(ot_id):
             f"OT #{record.id} | Old: {old_details} | "
             f"New: {qc_name} | {ot_date} | {ot_hours} hours"
         )
-
         db.session.commit()
 
         flash("OT record updated successfully.", "success")
@@ -1687,9 +1547,7 @@ def edit_ot(ot_id):
 
     roster = Roster.query.filter_by(
         project_id=record.project_id
-    ).order_by(
-        Roster.qc_name
-    ).all()
+    ).order_by(Roster.qc_name).all()
 
     return render_template(
         "ot_edit.html",
@@ -1707,10 +1565,7 @@ def edit_ot(ot_id):
 @login_required
 @admin_required
 def delete_ot(ot_id):
-    record = db.session.get(
-        OTRecord,
-        ot_id
-    )
+    record = db.session.get(OTRecord, ot_id)
 
     if not record:
         abort(404)
@@ -1720,16 +1575,11 @@ def delete_ot(ot_id):
         f"{record.ot_date} | {record.ot_hours} hours"
     )
 
-    audit(
-        "OT_DELETE",
-        details
-    )
-
+    audit("OT_DELETE", details)
     db.session.delete(record)
     db.session.commit()
 
     flash("OT record deleted successfully.", "success")
-
     return redirect(url_for("ot_records"))
 
 
@@ -1743,9 +1593,7 @@ def delete_ot(ot_id):
 def audit_log():
     return render_template(
         "audit.html",
-        logs=Audit.query.order_by(
-            Audit.created_at.desc()
-        ).limit(500).all()
+        logs=Audit.query.order_by(Audit.created_at.desc()).limit(500).all()
     )
 
 
@@ -1768,14 +1616,10 @@ def create_admin():
 
     import getpass
 
-    password = getpass.getpass(
-        "Admin password (12+ chars): "
-    )
+    password = getpass.getpass("Admin password (12+ chars): ")
 
     if len(password) < 12:
-        raise SystemExit(
-            "Password must be at least 12 characters."
-        )
+        raise SystemExit("Password must be at least 12 characters.")
 
     if User.query.filter_by(username=username).first():
         raise SystemExit("Username already exists.")
@@ -1788,7 +1632,6 @@ def create_admin():
             role="ADMIN"
         )
     )
-
     db.session.commit()
 
     print("Admin account created.")
@@ -1802,6 +1645,4 @@ if __name__ == "__main__":
     with app.app_context():
         db.create_all()
 
-    app.run(
-        debug=os.environ.get("FLASK_DEBUG") == "1"
-    )
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
