@@ -3,6 +3,7 @@
 
 {% block body %}
 
+
 <div class="topline">
     <div>
         <p class="eyebrow">OPERATIONS OVERVIEW</p>
@@ -11,31 +12,52 @@
     </div>
 
     <form class="filters" method="get" action="{{ url_for('dashboard') }}">
+
         <label>
             Project
 
             {% if current_user.role == 'QC' %}
                 <select disabled>
                     {% for p in projects %}
-                    <option value="{{ p.id }}" {% if selected == p.id %}selected{% endif %}>
+                    <option value="{{ p.id }}" selected>
                         {{ p.name }}
                     </option>
                     {% endfor %}
                 </select>
 
-                <input type="hidden" name="project_id" value="{{ selected or '' }}">
             {% else %}
-                <select name="project_id">
-                    <option value="all" {% if selected == 'all' %}selected{% endif %}>
-                        All Projects
-                    </option>
+                <details class="project-dropdown">
+                    <summary>
+                        <span id="project-selection-label">
+                            {{ selected_project_ids|length }} project(s) selected
+                        </span>
+                    </summary>
 
-                    {% for p in projects %}
-                    <option value="{{ p.id }}" {% if selected == p.id %}selected{% endif %}>
-                        {{ p.name }}
-                    </option>
-                    {% endfor %}
-                </select>
+                    <div class="project-dropdown-menu">
+                        <label class="project-option select-all-option">
+                            <input
+                                type="checkbox"
+                                id="select-all-projects"
+                            >
+                            <b>Select All Projects</b>
+                        </label>
+
+                        <hr>
+
+                        {% for p in projects %}
+                        <label class="project-option">
+                            <input
+                                type="checkbox"
+                                name="project_ids"
+                                value="{{ p.id }}"
+                                class="project-checkbox"
+                                {% if p.id in selected_project_ids %}checked{% endif %}
+                            >
+                            {{ p.name }}
+                        </label>
+                        {% endfor %}
+                    </div>
+                </details>
             {% endif %}
         </label>
 
@@ -52,6 +74,7 @@
         <button type="submit" class="small">Apply</button>
     </form>
 </div>
+
 
 <!-- DASHBOARD SUMMARY -->
 <div class="stats">
@@ -110,17 +133,20 @@
             <h2>QC Performance</h2>
         </div>
 
-        <a
-            href="{{ url_for('export_performance', project_id=selected) }}"
-            class="export-btn"
-            download
-        >
-            Export ODS
-        </a>
+        {% if selected_project_ids|length == 1 %}
+            <a
+                href="{{ url_for('export_performance', project_id=selected_project_ids[0]) }}"
+                class="export-btn"
+                download
+                    >
+                Export ODS
+            </a>
+            {% endif %}
+        
     </div>
 
     <!-- CSV / ODS UPLOAD -->
-    {% if selected != 'all' %}
+    {% if selected_project_ids|length == 1 %}
     <form
         class="upload"
         method="post"
@@ -130,7 +156,7 @@
         <input
             type="hidden"
             name="project_id"
-            value="{{ selected or '' }}"
+            value="{{ selected_project_ids[0] }}"
         >
 
         <input
@@ -145,9 +171,9 @@
         </button>
     </form>
     {% else %}
-    <p class="hint">
-        Select an individual project to upload a performance CSV or ODS file.
-    </p>
+<p class="hint">
+    Select exactly one project to upload a performance CSV or ODS file.
+</p>
     {% endif %}
 
     <p class="hint">
@@ -231,13 +257,16 @@
             <h2>QC Attendance List</h2>
         </div>
 
-        <a
-            href="{{ url_for('export_attendance', project_id=selected) }}"
-            class="export-btn"
-            download
-        >
-            Export ODS
-        </a>
+        {% if selected_project_ids|length == 1 %}
+<a
+    href="{{ url_for('export_attendance', project_id=selected_project_ids[0]) }}"
+    class="export-btn"
+    download
+>
+    Export ODS
+</a>
+{% endif %}
+        
     </div>
 
     <div class="roster">
@@ -250,7 +279,7 @@
                 <div>
                     <b>{{ person.qc_name }}</b>
 
-                    {% if selected == 'all' %}
+                    {% if selected_project_ids|length > 1 %}
                     <small>
                         {{ project_names.get(person.project_id, 'Unknown Project') }}
                     </small>
@@ -421,6 +450,49 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
 
     toggleLeaveType();
 });
+
+    // PROJECT MULTI-SELECT
+const projectCheckboxes = document.querySelectorAll('.project-checkbox');
+const selectAllProjects = document.getElementById('select-all-projects');
+const projectSelectionLabel = document.getElementById('project-selection-label');
+
+function updateProjectSelection() {
+    if (!projectSelectionLabel) return;
+
+    const checkedCount = document.querySelectorAll(
+        '.project-checkbox:checked'
+    ).length;
+
+    projectSelectionLabel.textContent =
+        checkedCount + ' project(s) selected';
+
+    if (selectAllProjects) {
+        selectAllProjects.checked =
+            projectCheckboxes.length > 0 &&
+            checkedCount === projectCheckboxes.length;
+
+        selectAllProjects.indeterminate =
+            checkedCount > 0 &&
+            checkedCount < projectCheckboxes.length;
+    }
+}
+
+projectCheckboxes.forEach(function(checkbox) {
+    checkbox.addEventListener('change', updateProjectSelection);
+});
+
+if (selectAllProjects) {
+    selectAllProjects.addEventListener('change', function() {
+        projectCheckboxes.forEach(function(checkbox) {
+            checkbox.checked = selectAllProjects.checked;
+        });
+
+        updateProjectSelection();
+    });
+}
+
+updateProjectSelection();
+    
 </script>
 
 <!-- EXPORT BUTTON STYLE -->
@@ -442,6 +514,67 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
     background: #15803d;
     color: white;
 }
+
+.project-dropdown {
+    position: relative;
+    min-width: 200px;
+}
+
+.project-dropdown summary {
+    cursor: pointer;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+    color: var(--text);
+    list-style: none;
+}
+
+.project-dropdown summary::-webkit-details-marker {
+    display: none;
+}
+
+.project-dropdown summary::after {
+    content: " ▾";
+}
+
+.project-dropdown-menu {
+    position: absolute;
+    top: calc(100% + 5px);
+    left: 0;
+    z-index: 100;
+    width: 250px;
+    max-height: 280px;
+    overflow-y: auto;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: 0 8px 20px rgba(0,0,0,0.25);
+}
+
+.project-option {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px;
+    cursor: pointer;
+}
+
+.project-option:hover {
+    background: rgba(128,128,128,0.12);
+    border-radius: 5px;
+}
+
+.project-option input {
+    width: auto;
+    margin: 0;
+}
+
+.select-all-option {
+    font-weight: 600;
+}
+    
 </style>
 
 {% endblock %}
