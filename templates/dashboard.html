@@ -26,6 +26,10 @@
                 <input type="hidden" name="project_id" value="{{ selected or '' }}">
             {% else %}
                 <select name="project_id">
+                    <option value="all" {% if selected == 'all' %}selected{% endif %}>
+                        All Projects
+                    </option>
+
                     {% for p in projects %}
                     <option value="{{ p.id }}" {% if selected == p.id %}selected{% endif %}>
                         {{ p.name }}
@@ -107,17 +111,16 @@
         </div>
 
         <a
-            href="{{ url_for('export_performance',
-                             project_id=selected,
-                             date=day.isoformat()) }}"
-            class="btn-primary"
-            style="text-decoration: none;"
-        >
-            Export ODS
-        </a>
+    href="{{ url_for('export_performance', project_id=selected) }}"
+    class="export-btn"
+    download
+>
+    Export ODS
+</a>
     </div>
 
     <!-- CSV / ODS UPLOAD -->
+    {% if selected != 'all' %}
     <form
         class="upload"
         method="post"
@@ -141,6 +144,11 @@
             Upload Performance
         </button>
     </form>
+    {% else %}
+    <p class="hint">
+        Select an individual project to upload a performance CSV or ODS file.
+    </p>
+    {% endif %}
 
     <p class="hint">
         Accepted files: CSV and ODS.
@@ -159,6 +167,7 @@
         <table>
             <thead>
                 <tr>
+                    <th>PROJECT</th>
                     <th>QC NAME</th>
                     <th>QC ASSIGNED</th>
                     <th>MANHOURS</th>
@@ -171,6 +180,10 @@
             <tbody>
                 {% for r in perf %}
                 <tr>
+                    <td>
+                        {{ project_names.get(r.project_id, 'Unknown Project') }}
+                    </td>
+
                     <td>{{ r.qc_name }}</td>
 
                     <td>
@@ -200,7 +213,7 @@
 
                 {% else %}
                 <tr>
-                    <td colspan="6" class="empty">
+                    <td colspan="7" class="empty">
                         No performance records for the selected project and date.
                     </td>
                 </tr>
@@ -219,14 +232,12 @@
         </div>
 
         <a
-            href="{{ url_for('export_attendance',
-                             project_id=selected,
-                             date=day.isoformat()) }}"
-            class="btn-primary"
-            style="text-decoration: none;"
-        >
-            Export ODS
-        </a>
+    href="{{ url_for('export_attendance', project_id=selected) }}"
+    class="export-btn"
+    download
+>
+    Export ODS
+</a>
     </div>
 
     <div class="roster">
@@ -238,6 +249,10 @@
             <div class="person-title">
                 <div>
                     <b>{{ person.qc_name }}</b>
+
+                    {% if selected == 'all' %}
+                    <small>{{ project_names.get(person.project_id, 'Unknown Project') }}</small>
+                    {% endif %}
 
                     <small>
                         {{ a.status if a else "NOT SET" }}
@@ -352,7 +367,7 @@ window.addEventListener('pageshow', function() {
 
 <!-- EXPORT BUTTON STYLE -->
 <style>
-.btn-primary {
+.export-btn {
     display: inline-block;
     padding: 10px 15px;
     border: 0;
@@ -362,6 +377,11 @@ window.addEventListener('pageshow', function() {
     font-weight: 600;
     font-size: 13px;
     background: #16a34a;
+    color: white;
+}
+
+.export-btn:hover {
+    background: #15803d;
     color: white;
 }
 </style>
