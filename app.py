@@ -566,9 +566,10 @@ def dashboard():
             elif old_selected:
                 requested_ids = [old_selected]
             else:
-                # Preserve the previous default: first project selected.
-                requested_ids = (
-                    [str(projects[0].id)] if projects else []
+    # Default: select all projects.
+    requested_ids = [
+        str(pid) for pid in allowed_ids
+    ]
                 )
 
         try:
