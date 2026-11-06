@@ -1736,6 +1736,8 @@ def delete_user(user_id):
     return redirect(url_for("users"))
 
 
+
+
 # =========================================================
 # ADMIN - QC ROSTER
 # =========================================================
@@ -1746,45 +1748,168 @@ def delete_user(user_id):
 def roster_admin():
     if request.method == "POST":
         project_id = request.form.get("project_id", type=int)
-        name = request.form.get("qc_name", "").strip()
+        name = " ".join(request.form.get("qc_name", "").split())
 
-        if not db.session.get(Project, project_id) or not name:
+        project = db.session.get(Project, project_id)
+
+        if not project or not name:
             flash("Choose a project and enter a QC name.", "error")
-        elif Roster.query.filter_by(project_id=project_id, qc_name=name).first():
-            flash("QC already exists in this project.", "error")
+            return redirect(url_for("roster_admin"))
+
+        # Find the existing QC name regardless of capitalization.
+        existing_qc = next(
+            (
+                r for r in Roster.query.all()
+                if r.qc_name.strip().casefold() == name.casefold()
+            ),
+            None
+        )
+
+        # Keep the original spelling of the QC name.
+        if existing_qc:
+            name = existing_qc.qc_name
+
+        # Check if this QC is already assigned to the project.
+        existing_assignment = next(
+            (
+                r for r in Roster.query.filter_by(
+                    project_id=project_id
+                ).all()
+                if r.qc_name.strip().casefold() == name.casefold()
+            ),
+            None
+        )
+
+        if existing_assignment:
+            if existing_assignment.active:
+                flash(
+                    "This QC is already assigned to this project.",
+                    "error"
+                )
+            else:
+                # Restore the existing assignment instead of creating
+                # a duplicate roster record.
+                existing_assignment.active = True
+
+                audit(
+                    "ROSTER_REACTIVATE",
+                    f"{name} | Project: {project.name}"
+                )
+
+                db.session.commit()
+
+                flash(
+                    f"{name} added back to {project.name}.",
+                    "success"
+                )
         else:
-            db.session.add(Roster(project_id=project_id, qc_name=name))
-            audit("ROSTER_ADD", f"{name} | project {project_id}")
+            db.session.add(
+                Roster(
+                    project_id=project_id,
+                    qc_name=name,
+                    active=True
+                )
+            )
+
+            audit(
+                "ROSTER_ADD",
+                f"{name} | Project: {project.name}"
+            )
+
             db.session.commit()
-            flash("QC added to roster.", "success")
+
+            flash(
+                f"{name} added to {project.name}.",
+                "success"
+            )
 
         return redirect(url_for("roster_admin"))
+
+    # Show active QC assignments only.
+    all_rosters = (
+        Roster.query
+        .filter(Roster.active.is_(True))
+        .join(Project)
+        .order_by(Roster.qc_name, Project.name)
+        .all()
+    )
+
+    # Group multiple project assignments under one QC name.
+    grouped = {}
+
+    for item in all_rosters:
+        key = item.qc_name.strip().casefold()
+
+        if key not in grouped:
+            grouped[key] = {
+                "qc_name": item.qc_name,
+                "projects": [],
+                "project_ids": []
+            }
+
+        if (
+            item.project
+            and item.project.id not in grouped[key]["project_ids"]
+        ):
+            grouped[key]["projects"].append(item.project.name)
+            grouped[key]["project_ids"].append(item.project.id)
+
+    roster = sorted(
+        grouped.values(),
+        key=lambda item: item["qc_name"].casefold()
+    )
 
     return render_template(
         "roster.html",
         projects=Project.query.order_by(Project.name).all(),
-        roster=Roster.query.order_by(Roster.qc_name).all()
+        roster=roster
     )
 
 
-@app.post("/admin/roster/<int:roster_id>/toggle")
+@app.post("/admin/roster/delete")
 @login_required
 @admin_required
-def toggle_roster(roster_id):
-    q = db.session.get(Roster, roster_id)
+def delete_roster_qc():
+    qc_name = request.form.get("qc_name", "").strip()
 
-    if not q:
-        abort(404)
+    if not qc_name:
+        abort(400)
 
-    project_or_404(q.project_id)
-    q.active = not q.active
-    status = "Active" if q.active else "Inactive"
+    # Find all active project assignments for this QC.
+    matching_rosters = [
+        r for r in Roster.query.filter(
+            Roster.active.is_(True)
+        ).all()
+        if r.qc_name.strip().casefold() == qc_name.casefold()
+    ]
 
-    audit("ROSTER_STATUS_UPDATE", f"{q.qc_name} changed to {status}")
+    if not matching_rosters:
+        flash("Active QC roster entry not found.", "error")
+        return redirect(url_for("roster_admin"))
+
+    # Soft delete: mark assignments inactive.
+    # Do NOT delete Attendance or Cut-Time records.
+    for item in matching_rosters:
+        item.active = False
+
+    audit(
+        "ROSTER_DELETE",
+        f"Removed QC from active roster: {qc_name} | "
+        f"Project assignments: {len(matching_rosters)} | "
+        "Historical Attendance, Cut-Time, Performance and OT records retained."
+    )
+
     db.session.commit()
 
-    flash(f"{q.qc_name} is now {status}.", "success")
+    flash(
+        f"{qc_name} has been removed from the active QC roster "
+        "and all assigned projects. Historical records were retained.",
+        "success"
+    )
+
     return redirect(url_for("roster_admin"))
+
+
 
 
 # =========================================================
