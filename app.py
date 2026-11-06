@@ -181,7 +181,7 @@ class OTRecord(db.Model):
     submitted_by = db.Column(
         db.Integer,
         db.ForeignKey("user.id"),
-        nullable=False
+        nullable=True
     )
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -1379,7 +1379,7 @@ def export_overtime():
     query = (
         db.session.query(OTRecord, Project.name, User.full_name)
         .join(Project, OTRecord.project_id == Project.id)
-        .join(User, OTRecord.submitted_by == User.id)
+        .outerjoin(User, OTRecord.submitted_by == User.id)
         .filter(OTRecord.project_id.in_(project_ids))
     )
 
@@ -1409,7 +1409,7 @@ def export_overtime():
             "OT DATE": record.ot_date,
             "OT HOURS": record.ot_hours,
             "REASON": record.reason,
-            "SUBMITTED BY": submitter_name,
+            "SUBMITTED BY": submitter_name or "Deleted User",
             "DATE SUBMITTED": (
                 created_at.astimezone(PH_TZ).strftime(
                     "%Y-%m-%d %I:%M %p"
@@ -1702,8 +1702,9 @@ def edit_user(user_id):
     return render_template("user_edit.html", user=user, projects=projects)
 
 
+
 # =========================================================
-# ADMIN - DELETE USER (SOFT DELETE)
+# ADMIN - DELETE USER (PERMANENT DELETE)
 # =========================================================
 
 @app.post("/admin/users/<int:user_id>/delete")
@@ -1720,22 +1721,88 @@ def delete_user(user_id):
         return redirect(url_for("users"))
 
     if user.role == "ADMIN" and user.active:
-        active_admins = User.query.filter_by(role="ADMIN", active=True).count()
+        active_admins = User.query.filter_by(
+            role="ADMIN",
+            active=True
+        ).count()
+
         if active_admins <= 1:
-            flash("You cannot delete the last active Admin.", "error")
+            flash(
+                "You cannot delete the last active Admin.",
+                "error"
+            )
             return redirect(url_for("users"))
 
-    user.active = False
-    audit(
-        "USER_DELETE",
-        f"Deactivated account: {user.username} | {user.full_name} | Role: {user.role}"
-    )
-    db.session.commit()
+    username = user.username
+    full_name = user.full_name
+    user_role = user.role
 
-    flash("User account deactivated successfully.", "success")
+    try:
+        # Preserve historical Attendance records.
+        Attendance.query.filter_by(
+            updated_by=user.id
+        ).update(
+            {"updated_by": None},
+            synchronize_session=False
+        )
+
+        # Preserve historical Cut-Time records.
+        CutTime.query.filter_by(
+            created_by=user.id
+        ).update(
+            {"created_by": None},
+            synchronize_session=False
+        )
+
+        # Preserve historical OT records.
+        OTRecord.query.filter_by(
+            submitted_by=user.id
+        ).update(
+            {"submitted_by": None},
+            synchronize_session=False
+        )
+
+        # Preserve Audit history and original actor information
+        # in the details before removing the User reference.
+        user_audit_logs = Audit.query.filter_by(
+            actor_id=user.id
+        ).all()
+
+        for log in user_audit_logs:
+            log.details = (
+                f"{log.details} | Original account: "
+                f"{full_name} ({username})"
+            )
+            log.actor_id = None
+
+        # Record who performed the deletion.
+        audit(
+            "USER_DELETE",
+            f"Permanently deleted account: {username} | "
+            f"{full_name} | Role: {user_role}"
+        )
+
+        # Permanently delete the account.
+        db.session.delete(user)
+        db.session.commit()
+
+        flash(
+            f"Account {username} has been permanently deleted. "
+            "Historical records were retained.",
+            "success"
+        )
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Permanent user deletion failed")
+
+        flash(
+            "Unable to delete this account. "
+            "No records were changed.",
+            "error"
+        )
+
     return redirect(url_for("users"))
-
-
 
 
 # =========================================================
