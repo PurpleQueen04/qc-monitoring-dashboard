@@ -73,7 +73,7 @@
                     data-project="{{ q.project_id }}"
                     data-name="{{ q.qc_name|lower }}"
                 >
-                    <td>{{ q.qc_name }}</td>
+                    <td>{{ q.qc_name|title }}</td>
 
                     <td>
                         {{ q.project.name if q.project else 'No Project' }}
