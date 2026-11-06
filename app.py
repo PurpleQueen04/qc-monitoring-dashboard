@@ -1477,6 +1477,7 @@ def users():
     )
 
 
+
 # =========================================================
 # ADMIN - ABSENT LIST
 # =========================================================
@@ -1507,6 +1508,7 @@ def absent_list():
         db.session.query(
             Roster.qc_name,
             Project.name.label("project_name"),
+            Attendance.work_date,
             Attendance.status
         )
         .join(Roster, Attendance.roster_id == Roster.id)
@@ -1514,6 +1516,11 @@ def absent_list():
         .filter(
             Attendance.work_date >= start_date,
             Attendance.work_date <= end_date
+        )
+        .order_by(
+            Project.name,
+            Roster.qc_name,
+            Attendance.work_date
         )
         .all()
     )
@@ -1528,14 +1535,17 @@ def absent_list():
                 "name": row.qc_name,
                 "project": row.project_name,
                 "total_days": 0,
-                "absent_days": 0
+                "absent_days": 0,
+                "absent_dates": []
             }
 
-        # Denominator counts all saved statuses: PRESENT, ABSENT, UNDERTIME.
         summary[key]["total_days"] += 1
 
         if row.status == "ABSENT":
             summary[key]["absent_days"] += 1
+            summary[key]["absent_dates"].append(
+                row.work_date.strftime("%Y-%m-%d")
+            )
 
     records = []
 
@@ -1543,7 +1553,6 @@ def absent_list():
         total_days = item["total_days"]
         absent_days = item["absent_days"]
 
-        # Show only QCs with at least one ABSENT record in the selected range.
         if absent_days == 0:
             continue
 
@@ -1552,6 +1561,7 @@ def absent_list():
         records.append({
             "name": item["name"],
             "project": item["project"],
+            "date": ", ".join(item["absent_dates"]),
             "absent_rate": round(absent_rate, 2)
         })
 
