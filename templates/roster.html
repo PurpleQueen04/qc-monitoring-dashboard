@@ -30,7 +30,9 @@
     <div class="roster-header">
         <div>
             <h2>Existing QC Roster</h2>
-            <p class="muted">Search QC names or filter by project.</p>
+            <p class="muted">
+                Each QC appears once, with all assigned projects listed.
+            </p>
         </div>
     </div>
 
@@ -45,7 +47,7 @@
         </label>
 
         <label>
-            Sort by Project
+            Filter by Project
             <select id="projectFilter">
                 <option value="">All Projects</option>
                 {% for p in projects %}
@@ -61,7 +63,6 @@
                 <tr>
                     <th>QC Name</th>
                     <th>Project</th>
-                    <th>Active</th>
                     <th>Action</th>
                 </tr>
             </thead>
@@ -70,46 +71,54 @@
                 {% for q in roster %}
                 <tr
                     class="roster-row"
-                    data-project="{{ q.project_id }}"
+                    data-projects="{{ q.project_ids|join(',') }}"
                     data-name="{{ q.qc_name|lower }}"
                 >
                     <td>{{ q.qc_name|title }}</td>
 
                     <td>
-                        {{ q.project.name if q.project else 'No Project' }}
+                        <div class="project-list">
+                            {% for project_name in q.projects %}
+                                <span class="project-tag">
+                                    {{ project_name }}
+                                </span>
+                            {% endfor %}
+                        </div>
                     </td>
 
                     <td>
-                        {% if q.active %}
-                            <span>Active</span>
-                        {% else %}
-                            <span>Inactive</span>
-                        {% endif %}
-                    </td>
+                        
+<form
+    method="post"
+    action="{{ url_for('delete_roster_qc') }}"
+    onsubmit="return confirmDelete(this);"
+>
+    <input
+        type="hidden"
+        name="qc_name"
+        value="{{ q.qc_name }}"
+    >
+    <button type="submit" class="delete-roster-btn">Delete</button>
+</form>
 
-                    <td>
-                        <form method="post"
-                              action="{{ url_for('toggle_roster', roster_id=q.id) }}">
-
-                            {% if q.active %}
-                                <button type="submit">Deactivate</button>
-                            {% else %}
-                                <button type="submit">Activate</button>
-                            {% endif %}
-
-                        </form>
                     </td>
                 </tr>
                 {% else %}
                 <tr>
-                    <td colspan="4">No QC roster entries found.</td>
+                    <td colspan="3">
+                        No QC roster entries found.
+                    </td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
 
-    <p id="noRosterResults" class="muted" style="display: none; margin-top: 15px;">
+    <p
+        id="noRosterResults"
+        class="muted"
+        style="display: none; margin-top: 15px;"
+    >
         No matching QC roster entries found.
     </p>
 </section>
@@ -136,6 +145,33 @@
     box-sizing: border-box;
 }
 
+.project-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.project-tag {
+    display: inline-block;
+    padding: 5px 9px;
+    border: 1px solid #30425c;
+    border-radius: 7px;
+    background: #0b1524;
+    color: #9fe6d1;
+    font-size: 12px;
+}
+
+.delete-roster-btn {
+    background: #a83242;
+    color: white;
+    padding: 8px 13px;
+    border-radius: 7px;
+}
+
+.delete-roster-btn:hover {
+    background: #c43e50;
+}
+
 @media (max-width: 600px) {
     .roster-filters {
         grid-template-columns: 1fr;
@@ -158,12 +194,16 @@ document.addEventListener("DOMContentLoaded", function () {
 
         rows.forEach(function (row) {
             const qcName = row.dataset.name || "";
-            const projectId = row.dataset.project || "";
+
+            const projectIds = (row.dataset.projects || "")
+                .split(",")
+                .filter(Boolean);
 
             const matchesName = qcName.includes(searchValue);
+
             const matchesProject =
                 selectedProject === "" ||
-                projectId === selectedProject;
+                projectIds.includes(selectedProject);
 
             const showRow = matchesName && matchesProject;
 
@@ -181,6 +221,22 @@ document.addEventListener("DOMContentLoaded", function () {
     searchInput.addEventListener("input", filterRoster);
     projectFilter.addEventListener("change", filterRoster);
 });
+
+
+function confirmDelete(form) {
+    const qcName = form.querySelector(
+        'input[name="qc_name"]'
+    ).value;
+
+    return confirm(
+        "Are you sure you want to remove " + qcName +
+        " from ALL assigned projects?\n\n" +
+        "The QC will be removed from the active roster, " +
+        "but all historical Attendance, Cut-Time, " +
+        "Performance and OT records will be retained."
+    );
+}
+
 </script>
 
 {% endblock %}
