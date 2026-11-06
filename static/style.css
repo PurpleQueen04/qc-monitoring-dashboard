@@ -269,6 +269,36 @@ th {
     flex: 1;
 }
 
+/* LEAVE TYPE DROPDOWN */
+.leave-type-group {
+    flex: 1 1 100%;
+    width: 100%;
+}
+
+.leave-type-select {
+    width: 100%;
+    min-width: 0;
+    border-color: #43c59e;
+}
+
+/* ATTENDANCE FORM SPACING */
+.attendance-form {
+    align-items: center;
+}
+
+.attendance-status {
+    flex: 1 1 100%;
+}
+
+.attendance-form input[name="time_left"] {
+    flex: 1;
+}
+
+/* LEAVE STATUS INDICATOR */
+.dot.leave {
+    background: #eab308;
+}
+
 .cut {
     border-top: 1px solid var(--line);
     padding-top: 10px;
