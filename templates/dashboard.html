@@ -111,12 +111,12 @@
         </div>
 
         <a
-    href="{{ url_for('export_performance', project_id=selected) }}"
-    class="export-btn"
-    download
->
-    Export ODS
-</a>
+            href="{{ url_for('export_performance', project_id=selected) }}"
+            class="export-btn"
+            download
+        >
+            Export ODS
+        </a>
     </div>
 
     <!-- CSV / ODS UPLOAD -->
@@ -232,12 +232,12 @@
         </div>
 
         <a
-    href="{{ url_for('export_attendance', project_id=selected) }}"
-    class="export-btn"
-    download
->
-    Export ODS
-</a>
+            href="{{ url_for('export_attendance', project_id=selected) }}"
+            class="export-btn"
+            download
+        >
+            Export ODS
+        </a>
     </div>
 
     <div class="roster">
@@ -251,11 +251,17 @@
                     <b>{{ person.qc_name }}</b>
 
                     {% if selected == 'all' %}
-                    <small>{{ project_names.get(person.project_id, 'Unknown Project') }}</small>
+                    <small>
+                        {{ project_names.get(person.project_id, 'Unknown Project') }}
+                    </small>
                     {% endif %}
 
                     <small>
                         {{ a.status if a else "NOT SET" }}
+
+                        {% if a and a.leave_type %}
+                            · {{ a.leave_type|title }} Leave
+                        {% endif %}
 
                         {% if a and a.time_left %}
                             · Time left {{ a.time_left }}
@@ -270,7 +276,7 @@
             <form
                 method="post"
                 action="{{ url_for('update_attendance', roster_id=person.id) }}"
-                class="inline"
+                class="inline attendance-form"
             >
                 <input
                     type="hidden"
@@ -278,7 +284,7 @@
                     value="{{ day.isoformat() }}"
                 >
 
-                <select name="status">
+                <select name="status" class="attendance-status">
                     <option value="PRESENT" {% if a and a.status == 'PRESENT' %}selected{% endif %}>
                         PRESENT
                     </option>
@@ -290,7 +296,37 @@
                     <option value="UNDERTIME" {% if a and a.status == 'UNDERTIME' %}selected{% endif %}>
                         UNDERTIME
                     </option>
+
+                    <option value="LEAVE" {% if a and a.status == 'LEAVE' %}selected{% endif %}>
+                        LEAVE
+                    </option>
                 </select>
+
+                <!-- LEAVE TYPE -->
+                <div
+                    class="leave-type-group"
+                    style="display: {% if a and a.status == 'LEAVE' %}block{% else %}none{% endif %};"
+                >
+                    <select
+                        name="leave_type"
+                        class="leave-type-select"
+                        {% if a and a.status == 'LEAVE' %}required{% endif %}
+                    >
+                        <option value="">Select Leave Type</option>
+
+                        <option value="VACATION" {% if a and a.leave_type == 'VACATION' %}selected{% endif %}>
+                            Vacation
+                        </option>
+
+                        <option value="SICK" {% if a and a.leave_type == 'SICK' %}selected{% endif %}>
+                            Sick
+                        </option>
+
+                        <option value="MATERNITY" {% if a and a.leave_type == 'MATERNITY' %}selected{% endif %}>
+                            Maternity
+                        </option>
+                    </select>
+                </div>
 
                 <input
                     name="time_left"
@@ -362,6 +398,28 @@ window.addEventListener('pageshow', function() {
             window.scrollTo(0, Number(savedPosition));
         });
     }
+});
+
+// SHOW / HIDE LEAVE TYPE
+document.querySelectorAll('.attendance-form').forEach(function(form) {
+    const statusSelect = form.querySelector('.attendance-status');
+    const leaveGroup = form.querySelector('.leave-type-group');
+    const leaveSelect = form.querySelector('.leave-type-select');
+
+    function toggleLeaveType() {
+        if (statusSelect.value === 'LEAVE') {
+            leaveGroup.style.display = 'block';
+            leaveSelect.required = true;
+        } else {
+            leaveGroup.style.display = 'none';
+            leaveSelect.required = false;
+            leaveSelect.value = '';
+        }
+    }
+
+    statusSelect.addEventListener('change', toggleLeaveType);
+
+    toggleLeaveType();
 });
 </script>
 
