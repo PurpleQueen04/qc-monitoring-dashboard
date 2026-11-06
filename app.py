@@ -1282,6 +1282,7 @@ def export_performance():
         f"QC_Performance_{project_label}.ods"
     )
 
+
 # ---------------------------------------------------------
 # EXPORT ATTENDANCE - ALL PROJECTS / ALL DATES
 # ---------------------------------------------------------
@@ -1334,6 +1335,7 @@ def export_attendance():
             "QC NAME": roster.qc_name,
             "DATE": attendance.work_date,
             "STATUS": attendance.status,
+            "LEAVE TYPE": attendance.leave_type or "",
             "TIME LEFT": attendance.time_left or "",
             "CUT-TIME DETAILS": "; ".join(
                 cut_time_by_attendance.get(attendance.id, [])
@@ -1345,6 +1347,7 @@ def export_attendance():
         "QC NAME",
         "DATE",
         "STATUS",
+        "LEAVE TYPE",
         "TIME LEFT",
         "CUT-TIME DETAILS"
     ]
@@ -1356,6 +1359,7 @@ def export_attendance():
         dataframe,
         f"Attendance_{project_label}.ods"
     )
+
 
 # ---------------------------------------------------------
 # EXPORT OVERTIME
