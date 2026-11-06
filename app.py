@@ -1469,6 +1469,132 @@ def projects_admin():
 
     return render_template("projects.html", projects=projects)
 
+# =========================================================
+# ADMIN - EDIT PROJECT
+# =========================================================
+
+@app.route(
+    "/admin/projects/<int:project_id>/edit",
+    methods=["GET", "POST"]
+)
+@login_required
+@admin_required
+def edit_project(project_id):
+    project = db.session.get(Project, project_id)
+
+    if not project:
+        abort(404)
+
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()
+
+        if not name:
+            flash("Project name is required.", "error")
+
+        elif Project.query.filter(
+            db.func.lower(Project.name) == name.lower(),
+            Project.id != project.id
+        ).first():
+            flash("This project name already exists.", "error")
+
+        else:
+            old_name = project.name
+
+            project.name = name
+
+            audit(
+                "PROJECT_UPDATE",
+                f"Updated project ID {project.id} | "
+                f"Old name: {old_name} | New name: {name}"
+            )
+
+            db.session.commit()
+
+            flash("Project updated successfully.", "success")
+            return redirect(url_for("projects_admin"))
+
+    return render_template(
+        "project_edit.html",
+        project=project
+    )
+
+
+# =========================================================
+# ADMIN - DELETE PROJECT
+# =========================================================
+
+@app.post("/admin/projects/<int:project_id>/delete")
+@login_required
+@admin_required
+def delete_project(project_id):
+    project = db.session.get(Project, project_id)
+
+    if not project:
+        abort(404)
+
+    try:
+        # Check if project has connected records or assigned users.
+        has_users = User.query.filter_by(
+            assigned_project_id=project.id
+        ).first()
+
+        has_roster = Roster.query.filter_by(
+            project_id=project.id
+        ).first()
+
+        has_performance = Performance.query.filter_by(
+            project_id=project.id
+        ).first()
+
+        has_attendance = Attendance.query.filter_by(
+            project_id=project.id
+        ).first()
+
+        has_overtime = OTRecord.query.filter_by(
+            project_id=project.id
+        ).first()
+
+        if any((
+            has_users,
+            has_roster,
+            has_performance,
+            has_attendance,
+            has_overtime
+        )):
+            flash(
+                f"Project {project.name} cannot be deleted because "
+                "it has assigned users or existing records. "
+                "Historical data has been preserved.",
+                "error"
+            )
+            return redirect(url_for("projects_admin"))
+
+        project_name = project.name
+
+        audit(
+            "PROJECT_DELETE",
+            f"Permanently deleted project: {project_name} "
+            f"| Project ID: {project.id}"
+        )
+
+        db.session.delete(project)
+        db.session.commit()
+
+        flash(
+            f"Project {project_name} deleted successfully.",
+            "success"
+        )
+
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Project deletion failed")
+
+        flash(
+            "Unable to delete project. No records were changed.",
+            "error"
+        )
+
+    return redirect(url_for("projects_admin"))
 
 # =========================================================
 # ADMIN - USER MANAGEMENT
