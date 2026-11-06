@@ -3,7 +3,6 @@
 
 {% block body %}
 
-
 <div class="topline">
     <div>
         <p class="eyebrow">OPERATIONS OVERVIEW</p>
@@ -29,20 +28,20 @@
                 <details class="project-dropdown">
                     <summary>
                         <span id="project-selection-label">
-    {% if selected_project_ids|length == projects|length %}
-        All Projects
-    {% elif selected_project_ids|length == 1 %}
-        {% for p in projects %}
-            {% if p.id == selected_project_ids[0] %}
-                {{ p.name }}
-            {% endif %}
-        {% endfor %}
-    {% elif selected_project_ids|length > 1 %}
-        {{ selected_project_ids|length }} Projects Selected
-    {% else %}
-        All Projects
-    {% endif %}
-</span>
+                            {% if selected_project_ids|length == projects|length %}
+                                All Projects
+                            {% elif selected_project_ids|length == 1 %}
+                                {% for p in projects %}
+                                    {% if p.id == selected_project_ids[0] %}
+                                        {{ p.name }}
+                                    {% endif %}
+                                {% endfor %}
+                            {% elif selected_project_ids|length > 1 %}
+                                {{ selected_project_ids|length }} Projects Selected
+                            {% else %}
+                                All Projects
+                            {% endif %}
+                        </span>
                     </summary>
 
                     <div class="project-dropdown-menu">
@@ -113,6 +112,7 @@
     </div>
 </div>
 
+
 <!-- ATTENDANCE OVERVIEW -->
 <section class="card">
     <div class="section-head">
@@ -137,6 +137,7 @@
     </p>
 </section>
 
+
 <!-- QC PERFORMANCE -->
 <section class="card">
     <div class="section-head">
@@ -146,61 +147,60 @@
         </div>
 
         <a
-    href="{{ url_for('export_performance', project_ids=selected_project_ids) }}"
-    class="export-btn"
-    download
->
-    Export ODS
-</a>
-        
+            href="{{ url_for('export_performance', project_ids=selected_project_ids) }}"
+            class="export-btn"
+            download
+        >
+            Export ODS
+        </a>
     </div>
 
 
-<!-- CSV / ODS UPLOAD -->
-{% if selected_project_ids|length > 0 %}
-<form
-    class="upload"
-    method="post"
-    action="{{ url_for('upload_csv') }}"
-    enctype="multipart/form-data"
->
-    {% for project_id in selected_project_ids %}
-    <input
-        type="hidden"
-        name="project_ids"
-        value="{{ project_id }}"
+    <!-- CSV / ODS UPLOAD -->
+    {% if selected_project_ids|length > 0 %}
+    <form
+        class="upload"
+        method="post"
+        action="{{ url_for('upload_csv') }}"
+        enctype="multipart/form-data"
     >
-    {% endfor %}
+        {% for project_id in selected_project_ids %}
+        <input
+            type="hidden"
+            name="project_ids"
+            value="{{ project_id }}"
+        >
+        {% endfor %}
 
-    <input
-        type="file"
-        name="file"
-        accept=".csv,.ods"
-        required
-    >
+        <input
+            type="file"
+            name="file"
+            accept=".csv,.ods"
+            required
+        >
 
-    <button type="submit" class="small">
-        Upload Performance
-    </button>
-</form>
-{% else %}
-<p class="hint">
-    Select at least one project to upload a performance CSV or ODS file.
-</p>
-{% endif %}
+        <button type="submit" class="small">
+            Upload Performance
+        </button>
+    </form>
+    {% else %}
+    <p class="hint">
+        Select at least one project to upload a performance CSV or ODS file.
+    </p>
+    {% endif %}
 
-<p class="hint">
-    Accepted files: CSV and ODS.
+    <p class="hint">
+        Accepted files: CSV and ODS.
 
-    Required columns: QC NAME, MANHOURS, WORKLOAD, DATE.
+        Required columns: QC NAME, MANHOURS, WORKLOAD, DATE.
 
-    PROJECT is required when multiple projects are selected.
-    Optional columns: PROJECT, STATUS or PRESENT OR ABSENT,
-    QC ASSIGNED, REMARKS.
+        PROJECT is required when multiple projects are selected.
+        Optional columns: PROJECT, STATUS or PRESENT OR ABSENT,
+        QC ASSIGNED, REMARKS.
 
-    SPEED is automatically calculated as WORKLOAD ÷ MANHOURS.
-    Attendance is not changed by this upload.
-</p>
+        SPEED is automatically calculated as WORKLOAD ÷ MANHOURS.
+        Attendance is not changed by this upload.
+    </p>
 
 
     <!-- PERFORMANCE TABLE -->
@@ -264,6 +264,7 @@
     </div>
 </section>
 
+
 <!-- QC ATTENDANCE LIST -->
 <section>
     <div class="section-head">
@@ -273,13 +274,12 @@
         </div>
 
         <a
-    href="{{ url_for('export_attendance', project_ids=selected_project_ids) }}"
-    class="export-btn"
-    download
->
-    Export ODS
-</a>
-        
+            href="{{ url_for('export_attendance', project_ids=selected_project_ids) }}"
+            class="export-btn"
+            download
+        >
+            Export ODS
+        </a>
     </div>
 
     <div class="roster">
@@ -314,6 +314,7 @@
                 <span class="dot {{ (a.status if a else 'NONE')|lower }}"></span>
             </div>
 
+
             <!-- UPDATE ATTENDANCE -->
             <form
                 method="post"
@@ -325,6 +326,15 @@
                     name="work_date"
                     value="{{ day.isoformat() }}"
                 >
+
+                <!-- PRESERVE SELECTED PROJECTS -->
+                {% for project_id in selected_project_ids %}
+                <input
+                    type="hidden"
+                    name="project_ids"
+                    value="{{ project_id }}"
+                >
+                {% endfor %}
 
                 <select name="status" class="attendance-status">
                     <option value="PRESENT" {% if a and a.status == 'PRESENT' %}selected{% endif %}>
@@ -382,6 +392,7 @@
                 </button>
             </form>
 
+
             <!-- CUT-TIME -->
             <form
                 method="post"
@@ -394,6 +405,15 @@
                     value="{{ day.isoformat() }}"
                 >
 
+                <!-- PRESERVE SELECTED PROJECTS -->
+                {% for project_id in selected_project_ids %}
+                <input
+                    type="hidden"
+                    name="project_ids"
+                    value="{{ project_id }}"
+                >
+                {% endfor %}
+
                 <input type="time" name="time_out" required>
                 <input type="time" name="time_in" required>
 
@@ -401,6 +421,7 @@
                     + Cut-time
                 </button>
             </form>
+
 
             {% if a %}
             <small class="muted">
@@ -418,6 +439,7 @@
         {% endfor %}
     </div>
 </section>
+
 
 <!-- REMEMBER SCROLL POSITION AFTER SAVE -->
 <script>
@@ -442,6 +464,7 @@ window.addEventListener('pageshow', function() {
     }
 });
 
+
 // SHOW / HIDE LEAVE TYPE
 document.querySelectorAll('.attendance-form').forEach(function(form) {
     const statusSelect = form.querySelector('.attendance-status');
@@ -464,7 +487,8 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
     toggleLeaveType();
 });
 
-    // PROJECT MULTI-SELECT
+
+// PROJECT MULTI-SELECT
 const projectCheckboxes = document.querySelectorAll('.project-checkbox');
 const selectAllProjects = document.getElementById('select-all-projects');
 const projectSelectionLabel = document.getElementById('project-selection-label');
@@ -524,8 +548,9 @@ if (selectAllProjects) {
 }
 
 updateProjectSelection();
-    
+
 </script>
+
 
 <!-- EXPORT BUTTON STYLE -->
 <style>
@@ -614,7 +639,7 @@ updateProjectSelection();
     text-transform: none;
     letter-spacing: normal;
 }
-    
+
 </style>
 
 {% endblock %}
