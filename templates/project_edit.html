@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block body %}
+
+<section class="card">
+    <p class="eyebrow">ADMINISTRATION</p>
+    <h2>Edit Project</h2>
+
+    <form method="POST" class="gridform">
+        <label>Project Name
+            <input
+                type="text"
+                name="name"
+                value="{{ project.name }}"
+                maxlength="120"
+                required
+            >
+        </label>
+
+        <button type="submit">Save Changes</button>
+
+        <a href="{{ url_for('projects_admin') }}">
+            Cancel
+        </a>
+    </form>
+</section>
+
+{% endblock %}
