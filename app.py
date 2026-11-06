@@ -134,6 +134,9 @@ class Attendance(db.Model):
         nullable=False,
         default="PRESENT"
     )
+
+    leave_type = db.Column(db.String(20))
+    
     time_left = db.Column(db.String(5))
     updated_by = db.Column(db.Integer, db.ForeignKey("user.id"))
     updated_at = db.Column(
@@ -675,12 +678,6 @@ def dashboard():
         workload=workload,
         avg_speed=avg_speed
     )
-
-
-# =========================================================
-# ATTENDANCE
-# =========================================================
-
 
 
 # =========================================================
