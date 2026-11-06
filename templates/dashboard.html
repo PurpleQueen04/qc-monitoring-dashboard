@@ -29,8 +29,20 @@
                 <details class="project-dropdown">
                     <summary>
                         <span id="project-selection-label">
-                            {{ selected_project_ids|length }} project(s) selected
-                        </span>
+    {% if selected_project_ids|length == projects|length %}
+        All Projects
+    {% elif selected_project_ids|length == 1 %}
+        {% for p in projects %}
+            {% if p.id == selected_project_ids[0] %}
+                {{ p.name }}
+            {% endif %}
+        {% endfor %}
+    {% elif selected_project_ids|length > 1 %}
+        {{ selected_project_ids|length }} Projects Selected
+    {% else %}
+        All Projects
+    {% endif %}
+</span>
                     </summary>
 
                     <div class="project-dropdown-menu">
@@ -456,24 +468,43 @@ const projectCheckboxes = document.querySelectorAll('.project-checkbox');
 const selectAllProjects = document.getElementById('select-all-projects');
 const projectSelectionLabel = document.getElementById('project-selection-label');
 
-function updateProjectSelection() {
-    if (!projectSelectionLabel) return;
-
+document.querySelector('.filters').addEventListener('submit', function() {
     const checkedCount = document.querySelectorAll(
         '.project-checkbox:checked'
     ).length;
 
-    projectSelectionLabel.textContent =
-        checkedCount + ' project(s) selected';
+    if (checkedCount === 0) {
+        projectCheckboxes.forEach(function(checkbox) {
+            checkbox.checked = true;
+        });
+    }
+});
+
+function updateProjectSelection() {
+    if (!projectSelectionLabel) return;
+
+    const checkedBoxes = Array.from(projectCheckboxes)
+        .filter(checkbox => checkbox.checked);
+
+    const checkedCount = checkedBoxes.length;
+    const totalCount = projectCheckboxes.length;
+
+    if (checkedCount === 0 || checkedCount === totalCount) {
+        projectSelectionLabel.textContent = 'All Projects';
+    } else if (checkedCount === 1) {
+        projectSelectionLabel.textContent =
+            checkedBoxes[0].parentElement.textContent.trim();
+    } else {
+        projectSelectionLabel.textContent =
+            checkedCount + ' Projects Selected';
+    }
 
     if (selectAllProjects) {
         selectAllProjects.checked =
-            projectCheckboxes.length > 0 &&
-            checkedCount === projectCheckboxes.length;
+            totalCount > 0 && checkedCount === totalCount;
 
         selectAllProjects.indeterminate =
-            checkedCount > 0 &&
-            checkedCount < projectCheckboxes.length;
+            checkedCount > 0 && checkedCount < totalCount;
     }
 }
 
