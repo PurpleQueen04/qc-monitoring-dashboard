@@ -55,39 +55,44 @@
     </div>
 
     <div class="table-responsive">
-        <table class="absent-table">
-            <thead>
-                <tr>
-                    <th>NAME</th>
-                    <th>PROJECT</th>
-                    <th class="rate-column">ABSENT RATE</th>
-                </tr>
-            </thead>
+       
+<table class="absent-table">
+    <thead>
+        <tr>
+            <th>PROJECT</th>
+            <th>NAME</th>
+            <th>DATE</th>
+            <th class="rate-column">ABSENT RATE</th>
+        </tr>
+    </thead>
 
-            <tbody>
-                {% for record in records %}
-                <tr>
-                    <td>{{ record.name }}</td>
-                    <td>{{ record.project }}</td>
-                    <td class="rate-column">
-                        <span class="rate-value
-                            {% if record.absent_rate > 0 %}
-                                rate-warning
-                            {% endif %}
-                        ">
-                            {{ "%.2f"|format(record.absent_rate) }}%
-                        </span>
-                    </td>
-                </tr>
-                {% else %}
-                <tr>
-                    <td colspan="3" class="empty-state">
-                        No attendance records found for this date range.
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+    <tbody>
+        {% for record in records %}
+        <tr>
+            <td>{{ record.project }}</td>
+            <td>{{ record.name }}</td>
+            <td>{{ record.date }}</td>
+
+            <td class="rate-column">
+                <span class="rate-value
+                    {% if record.absent_rate > 0 %}
+                        rate-warning
+                    {% endif %}
+                ">
+                    {{ "%.2f"|format(record.absent_rate) }}%
+                </span>
+            </td>
+        </tr>
+        {% else %}
+        <tr>
+            <td colspan="4" class="empty-state">
+                No attendance records found for this date range.
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
     </div>
 
 </div>
