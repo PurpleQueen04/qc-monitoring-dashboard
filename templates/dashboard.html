@@ -157,48 +157,53 @@
         
     </div>
 
-    <!-- CSV / ODS UPLOAD -->
-    {% if selected_project_ids|length == 1 %}
-    <form
-        class="upload"
-        method="post"
-        action="{{ url_for('upload_csv') }}"
-        enctype="multipart/form-data"
+
+<!-- CSV / ODS UPLOAD -->
+{% if selected_project_ids|length > 0 %}
+<form
+    class="upload"
+    method="post"
+    action="{{ url_for('upload_csv') }}"
+    enctype="multipart/form-data"
+>
+    {% for project_id in selected_project_ids %}
+    <input
+        type="hidden"
+        name="project_ids"
+        value="{{ project_id }}"
     >
-        <input
-            type="hidden"
-            name="project_id"
-            value="{{ selected_project_ids[0] }}"
-        >
+    {% endfor %}
 
-        <input
-            type="file"
-            name="file"
-            accept=".csv,.ods"
-            required
-        >
+    <input
+        type="file"
+        name="file"
+        accept=".csv,.ods"
+        required
+    >
 
-        <button type="submit" class="small">
-            Upload Performance
-        </button>
-    </form>
-    {% else %}
+    <button type="submit" class="small">
+        Upload Performance
+    </button>
+</form>
+{% else %}
 <p class="hint">
-    Select exactly one project to upload a performance CSV or ODS file.
+    Select at least one project to upload a performance CSV or ODS file.
 </p>
-    {% endif %}
+{% endif %}
 
-    <p class="hint">
-        Accepted files: CSV and ODS.
+<p class="hint">
+    Accepted files: CSV and ODS.
 
-        Required columns: QC NAME, MANHOURS, WORKLOAD, DATE.
+    Required columns: QC NAME, MANHOURS, WORKLOAD, DATE.
 
-        Optional columns: PROJECT, STATUS or PRESENT OR ABSENT,
-        QC ASSIGNED, REMARKS.
+    PROJECT is required when multiple projects are selected.
+    Optional columns: PROJECT, STATUS or PRESENT OR ABSENT,
+    QC ASSIGNED, REMARKS.
 
-        SPEED is automatically calculated as WORKLOAD ÷ MANHOURS.
-        Attendance is not changed by this upload.
-    </p>
+    SPEED is automatically calculated as WORKLOAD ÷ MANHOURS.
+    Attendance is not changed by this upload.
+</p>
+
 
     <!-- PERFORMANCE TABLE -->
     <div class="table-wrap">
