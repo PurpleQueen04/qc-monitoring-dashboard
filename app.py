@@ -680,6 +680,7 @@ def dashboard():
     )
 
 
+
 # =========================================================
 # ATTENDANCE
 # =========================================================
@@ -693,20 +694,56 @@ def update_attendance(roster_id):
         abort(403)
 
     try:
-        work_date = date.fromisoformat(request.form.get("work_date", ""))
+        work_date = date.fromisoformat(
+            request.form.get("work_date", "")
+        )
     except (ValueError, TypeError):
         flash("Invalid attendance date.", "error")
         return redirect(url_for("dashboard"))
 
-    status = request.form.get("status")
+    status = request.form.get(
+        "status", ""
+    ).strip().upper()
 
-    if status not in ("PRESENT", "ABSENT", "UNDERTIME"):
+    allowed_statuses = (
+        "PRESENT",
+        "ABSENT",
+        "UNDERTIME",
+        "LEAVE"
+    )
+
+    if status not in allowed_statuses:
         abort(400)
 
-    time_left = request.form.get("time_left", "").strip() or None
+    # LEAVE TYPE VALIDATION
+    leave_type = None
+
+    if status == "LEAVE":
+        leave_type = request.form.get(
+            "leave_type", ""
+        ).strip().upper()
+
+        if leave_type not in (
+            "VACATION",
+            "SICK",
+            "MATERNITY"
+        ):
+            flash("Please select a valid Leave Type.", "error")
+
+            return redirect(url_for(
+                "dashboard",
+                project_id=roster.project_id,
+                date=work_date.isoformat()
+            ))
+
+    # TIME LEFT VALIDATION
+    time_left = request.form.get(
+        "time_left", ""
+    ).strip() or None
 
     if status == "UNDERTIME" and not time_left:
         flash("Time Left is required for UNDERTIME.", "error")
+
         return redirect(url_for(
             "dashboard",
             project_id=roster.project_id,
@@ -716,6 +753,7 @@ def update_attendance(roster_id):
     if status != "UNDERTIME":
         time_left = None
 
+    # FIND EXISTING ATTENDANCE OR CREATE NEW
     a = Attendance.query.filter_by(
         roster_id=roster.id,
         work_date=work_date
@@ -729,11 +767,18 @@ def update_attendance(roster_id):
         )
         db.session.add(a)
 
+    # SAVE ATTENDANCE
     a.status = status
+    a.leave_type = leave_type
     a.time_left = time_left
     a.updated_by = current_user().id
 
-    audit("ATTENDANCE_UPDATE", f"{roster.qc_name} | {work_date} | {status}")
+    audit(
+        "ATTENDANCE_UPDATE",
+        f"{roster.qc_name} | {work_date} | "
+        f"{status} | Leave Type: {leave_type or 'N/A'}"
+    )
+
     db.session.commit()
 
     flash("Attendance saved.", "success")
