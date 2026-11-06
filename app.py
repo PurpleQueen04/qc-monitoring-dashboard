@@ -570,7 +570,7 @@ def dashboard():
     requested_ids = [
         str(pid) for pid in allowed_ids
     ]
-                )
+    
 
         try:
             requested_ids = list(dict.fromkeys(
