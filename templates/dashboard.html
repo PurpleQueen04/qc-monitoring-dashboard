@@ -142,18 +142,16 @@
     <div class="section-head">
         <div>
             <p class="eyebrow">PERFORMANCE</p>
-            <h2>QC Performance</h2>
+            <h2 class="qc-performance-title">QC Performance</h2>
         </div>
 
-        {% if selected_project_ids|length == 1 %}
-            <a
-                href="{{ url_for('export_performance', project_id=selected_project_ids[0]) }}"
-                class="export-btn"
-                download
-                    >
-                Export ODS
-            </a>
-            {% endif %}
+        <a
+    href="{{ url_for('export_performance', project_ids=selected_project_ids) }}"
+    class="export-btn"
+    download
+>
+    Export ODS
+</a>
         
     </div>
 
@@ -274,15 +272,13 @@
             <h2>QC Attendance List</h2>
         </div>
 
-        {% if selected_project_ids|length == 1 %}
-<a
-    href="{{ url_for('export_attendance', project_id=selected_project_ids[0]) }}"
+        <a
+    href="{{ url_for('export_attendance', project_ids=selected_project_ids) }}"
     class="export-btn"
     download
 >
     Export ODS
 </a>
-{% endif %}
         
     </div>
 
@@ -609,6 +605,14 @@ updateProjectSelection();
 
 .select-all-option {
     font-weight: 600;
+}
+
+.qc-performance-title {
+    font-family: inherit;
+    font-size: 22px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: normal;
 }
     
 </style>
