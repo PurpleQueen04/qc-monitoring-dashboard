@@ -1336,6 +1336,17 @@ def upload_csv():
 def make_ods_response(dataframe, filename):
     output = io.BytesIO()
 
+    # Ensure all date columns are exported as readable text.
+    date_columns = [
+        "DATE",
+        "OT DATE",
+        "DATE SUBMITTED"
+    ]
+
+    for column in date_columns:
+        if column in dataframe.columns:
+            dataframe[column] = dataframe[column].fillna("").astype(str)
+
     dataframe.to_excel(
         output,
         index=False,
@@ -1459,7 +1470,10 @@ def export_performance():
             "WORKLOAD": r.workload,
             "SPEED": round(speed, 2) if speed is not None else "",
             "REMARKS": r.remarks or "",
-            "DATE": r.work_date
+            "DATE": (
+            r.work_date.strftime("%Y-%m-%d")
+            if r.work_date else ""
+            )
         })
 
     columns = [
@@ -1531,7 +1545,10 @@ def export_attendance():
         rows.append({
             "PROJECT": project_name,
             "QC NAME": roster.qc_name,
-            "DATE": attendance.work_date,
+            "DATE": (
+                attendance.work_date.strftime("%Y-%m-%d")
+                if attendance.work_date else ""
+            ),
             "STATUS": attendance.status,
             "LEAVE TYPE": attendance.leave_type or "",
             "TIME LEFT": attendance.time_left or "",
@@ -1603,7 +1620,10 @@ def export_overtime():
         rows.append({
             "PROJECT": project_name,
             "QC NAME": record.qc_name,
-            "OT DATE": record.ot_date,
+            "OT DATE": (
+                record.ot_date.strftime("%Y-%m-%d")
+                if record.ot_date else ""
+            ),
             "OT HOURS": record.ot_hours,
             "REASON": record.reason,
             "SUBMITTED BY": submitter_name or "Deleted User",
