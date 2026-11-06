@@ -886,29 +886,67 @@ def add_cut_time(roster_id):
 # CSV / ODS PERFORMANCE UPLOAD
 # =========================================================
 
+
 @app.post("/upload")
 @login_required
 def upload_csv():
-    project_id = request.form.get("project_id", type=int)
+    u = current_user()
+
+    # Get selected projects from the upload form.
+    submitted_ids = request.form.getlist("project_ids")
+
+    # Backward compatibility with the existing single-project form.
+    if not submitted_ids:
+        single_id = request.form.get("project_id", type=int)
+        if single_id:
+            submitted_ids = [str(single_id)]
 
     try:
-        project = project_or_404(project_id)
-    except Exception:
-        db.session.rollback()
-        raise
+        selected_ids = list(dict.fromkeys(
+            int(pid) for pid in submitted_ids
+        ))
+    except (ValueError, TypeError):
+        abort(400)
+
+    if not selected_ids:
+        flash("Please select at least one project.", "error")
+        return redirect(url_for("dashboard"))
+
+    # Enforce project access on the server.
+    allowed_ids = allowed_project_ids()
+
+    if any(pid not in allowed_ids for pid in selected_ids):
+        abort(403)
+
+    selected_projects = (
+        Project.query
+        .filter(Project.id.in_(selected_ids))
+        .all()
+    )
+
+    if len(selected_projects) != len(selected_ids):
+        abort(404)
+
+    projects_by_id = {p.id: p for p in selected_projects}
 
     f = request.files.get("file")
 
     if not f or not f.filename:
         flash("Please select a CSV or ODS file.", "error")
-        return redirect(url_for("dashboard", project_id=project.id))
+        return redirect(url_for(
+            "dashboard",
+            project_ids=selected_ids
+        ))
 
     filename = secure_filename(f.filename)
     extension = os.path.splitext(filename)[1].lower()
 
     if extension not in (".csv", ".ods"):
         flash("Only CSV and ODS files are accepted.", "error")
-        return redirect(url_for("dashboard", project_id=project.id))
+        return redirect(url_for(
+            "dashboard",
+            project_ids=selected_ids
+        ))
 
     try:
         raw_data = f.read()
@@ -929,7 +967,10 @@ def upload_csv():
             if decoded is None:
                 raise ValueError("Unable to read CSV encoding.")
 
-            dataframe = pd.read_csv(io.StringIO(decoded), dtype=str)
+            dataframe = pd.read_csv(
+                io.StringIO(decoded),
+                dtype=str
+            )
 
         else:
             dataframe = pd.read_excel(
@@ -937,7 +978,7 @@ def upload_csv():
                 engine="odf"
             )
 
-        # Normalize headers.
+        # Normalize column headers.
         dataframe.columns = [
             " ".join(
                 unicodedata.normalize(
@@ -947,7 +988,7 @@ def upload_csv():
             for column in dataframe.columns
         ]
 
-        # Support PRESENT or ABSENT as STATUS.
+        # Support PRESENT OR ABSENT as STATUS.
         if (
             "PRESENT OR ABSENT" in dataframe.columns
             and "STATUS" not in dataframe.columns
@@ -957,7 +998,13 @@ def upload_csv():
                 inplace=True
             )
 
-        required = {"QC NAME", "MANHOURS", "WORKLOAD", "DATE"}
+        required = {
+            "QC NAME",
+            "MANHOURS",
+            "WORKLOAD",
+            "DATE"
+        }
+
         missing = required - set(dataframe.columns)
 
         if missing:
@@ -967,14 +1014,31 @@ def upload_csv():
                 + ". Required columns: QC NAME, MANHOURS, WORKLOAD, DATE."
             )
 
+        # Multiple projects require a PROJECT column.
+        if len(selected_ids) > 1 and "PROJECT" not in dataframe.columns:
+            raise ValueError(
+                "The PROJECT column is required when uploading "
+                "to multiple projects. Please include the exact "
+                "project name for every row."
+            )
+
+        # Map selected project names to their database records.
+        selected_project_map = {
+            normalize_text(project.name): project
+            for project in selected_projects
+        }
+
         count = 0
         created_roster = 0
         skipped_rows = 0
+        imported_by_project = {}
 
         for row_number, (_, record) in enumerate(
-            dataframe.iterrows(), start=2
+            dataframe.iterrows(),
+            start=2
         ):
             qc_value = record.get("QC NAME")
+
             qc_name = (
                 str(qc_value).strip()
                 if pd.notna(qc_value) else ""
@@ -984,27 +1048,54 @@ def upload_csv():
                 skipped_rows += 1
                 continue
 
+            # Determine the destination project for this row.
             if "PROJECT" in dataframe.columns:
                 project_value = record.get("PROJECT")
+
                 csv_project = (
                     str(project_value).strip()
                     if pd.notna(project_value) else ""
                 )
 
-                if (
-                    csv_project
-                    and normalize_text(csv_project)
-                    != normalize_text(project.name)
-                ):
-                    raise ValueError(
-                        f"Project mismatch on row {row_number} "
-                        f"for {qc_name}. File project: '{csv_project}' "
-                        f"| Selected project: '{project.name}'. "
-                        "Please upload one project per file."
+                if len(selected_ids) > 1:
+                    if not csv_project:
+                        raise ValueError(
+                            f"PROJECT is blank on row {row_number} "
+                            f"for {qc_name}."
+                        )
+
+                    destination_project = selected_project_map.get(
+                        normalize_text(csv_project)
                     )
+
+                    if not destination_project:
+                        raise ValueError(
+                            f"Unknown or unselected project on row "
+                            f"{row_number} for {qc_name}: "
+                            f"'{csv_project}'."
+                        )
+
+                else:
+                    destination_project = selected_projects[0]
+
+                    if (
+                        csv_project
+                        and normalize_text(csv_project)
+                        != normalize_text(destination_project.name)
+                    ):
+                        raise ValueError(
+                            f"Project mismatch on row {row_number} "
+                            f"for {qc_name}. File project: "
+                            f"'{csv_project}' | Selected project: "
+                            f"'{destination_project.name}'."
+                        )
+
+            else:
+                destination_project = selected_projects[0]
 
             if "STATUS" in dataframe.columns:
                 status_value = record.get("STATUS")
+
                 status = (
                     str(status_value).strip().upper()
                     if pd.notna(status_value) else ""
@@ -1024,8 +1115,8 @@ def upload_csv():
                     f"Row {row_number}, {qc_name}: {exc}"
                 )
 
+            # Validate MANHOURS.
             manhours_value = record.get("MANHOURS")
-            workload_value = record.get("WORKLOAD")
 
             try:
                 mh_text = (
@@ -1038,6 +1129,9 @@ def upload_csv():
                     f"Invalid MANHOURS value on row "
                     f"{row_number} for {qc_name}."
                 )
+
+            # Validate WORKLOAD.
+            workload_value = record.get("WORKLOAD")
 
             try:
                 wl_text = (
@@ -1063,28 +1157,33 @@ def upload_csv():
                     f"on row {row_number} for {qc_name}."
                 )
 
-            # Get QC ASSIGNED and REMARKS from CSV/ODS.
+            # QC ASSIGNED.
             assigned_value = record.get("QC ASSIGNED")
+
             qc_assigned = (
                 str(assigned_value).strip()
                 if pd.notna(assigned_value) else ""
             )
 
+            # REMARKS.
             remarks_value = record.get("REMARKS")
+
             remarks = (
                 str(remarks_value).strip()
                 if pd.notna(remarks_value) else ""
             )
 
+            # Find existing performance record using the
+            # destination project, QC name, and work date.
             item = Performance.query.filter_by(
-                project_id=project.id,
+                project_id=destination_project.id,
                 qc_name=qc_name,
                 work_date=d
             ).first()
 
             if not item:
                 item = Performance(
-                    project_id=project.id,
+                    project_id=destination_project.id,
                     qc_name=qc_name,
                     work_date=d
                 )
@@ -1093,23 +1192,23 @@ def upload_csv():
             item.manhours = mh
             item.workload = wl
 
-            # Update these fields only if the columns exist in the file.
-            # This prevents older CSV/ODS files from erasing saved values.
+            # Only update optional fields if their columns exist.
             if "QC ASSIGNED" in dataframe.columns:
                 item.qc_assigned = qc_assigned or None
 
             if "REMARKS" in dataframe.columns:
                 item.remarks = remarks or None
 
+            # Create roster entry if it does not exist.
             roster_item = Roster.query.filter_by(
-                project_id=project.id,
+                project_id=destination_project.id,
                 qc_name=qc_name
             ).first()
 
             if not roster_item:
                 db.session.add(
                     Roster(
-                        project_id=project.id,
+                        project_id=destination_project.id,
                         qc_name=qc_name
                     )
                 )
@@ -1117,9 +1216,18 @@ def upload_csv():
 
             count += 1
 
+            imported_by_project[destination_project.name] = (
+                imported_by_project.get(destination_project.name, 0) + 1
+            )
+
+        project_summary = "; ".join(
+            f"{name}: {rows} rows"
+            for name, rows in sorted(imported_by_project.items())
+        )
+
         audit(
             "PERFORMANCE_IMPORT",
-            f"{filename} | {project.name} | "
+            f"{filename} | {project_summary} | "
             f"{count} performance rows (upsert) | "
             f"{created_roster} roster entries created | "
             f"{skipped_rows} blank QC rows skipped"
@@ -1128,16 +1236,18 @@ def upload_csv():
         db.session.commit()
 
         flash(
-            f"Imported/updated {count} performance rows "
-            f"for {project.name}. "
+            f"Successfully imported/updated {count} performance rows. "
+            f"Projects: {project_summary}. "
             f"New roster entries: {created_roster}. "
-            "Attendance was not changed by this upload.",
+            f"Blank QC rows skipped: {skipped_rows}. "
+            "Attendance was not changed.",
             "success"
         )
 
     except Exception as e:
         db.session.rollback()
         app.logger.exception("Performance file import failed")
+
         flash(
             f"Performance upload failed: {e}",
             "error"
@@ -1145,7 +1255,7 @@ def upload_csv():
 
     return redirect(url_for(
         "dashboard",
-        project_id=project.id
+        project_ids=selected_ids
     ))
 
 
