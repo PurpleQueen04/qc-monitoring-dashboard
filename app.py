@@ -552,29 +552,36 @@ def dashboard():
 
     if u.role == "ADMIN":
         projects = Project.query.order_by(Project.name).all()
-        project_ids = [p.id for p in projects]
+        allowed_ids = [p.id for p in projects]
 
-        selected = request.args.get("project_id", "").strip()
+        # New multi-select parameter.
+        requested_ids = request.args.getlist("project_ids")
 
-        if selected == "all":
-            selected = "all"
-            selected_project_ids = project_ids
+        # Backward compatibility with existing project_id links/forms.
+        if not requested_ids:
+            old_selected = request.args.get("project_id", "").strip()
 
-        elif selected:
-            try:
-                selected_id = int(selected)
-            except ValueError:
-                abort(400)
+            if old_selected == "all":
+                requested_ids = [str(pid) for pid in allowed_ids]
+            elif old_selected:
+                requested_ids = [old_selected]
+            else:
+                # Preserve the previous default: first project selected.
+                requested_ids = (
+                    [str(projects[0].id)] if projects else []
+                )
 
-            if selected_id not in project_ids:
-                abort(403)
+        try:
+            requested_ids = list(dict.fromkeys(
+                int(pid) for pid in requested_ids
+            ))
+        except (ValueError, TypeError):
+            abort(400)
 
-            selected = selected_id
-            selected_project_ids = [selected_id]
+        if any(pid not in allowed_ids for pid in requested_ids):
+            abort(403)
 
-        else:
-            selected = projects[0].id if projects else None
-            selected_project_ids = [selected] if selected else []
+        selected_project_ids = requested_ids
 
     else:
         assigned_project = (
@@ -583,8 +590,9 @@ def dashboard():
         )
 
         projects = [assigned_project] if assigned_project else []
-        selected = u.assigned_project_id
-        selected_project_ids = [selected] if selected else []
+        selected_project_ids = (
+            [assigned_project.id] if assigned_project else []
+        )
 
     work_date = request.args.get(
         "date",
@@ -666,7 +674,8 @@ def dashboard():
         "dashboard.html",
         projects=projects,
         project_names=project_names,
-        selected=selected,
+        selected=selected_project_ids,
+        selected_project_ids=selected_project_ids,
         day=day,
         roster=roster,
         perf=perf,
