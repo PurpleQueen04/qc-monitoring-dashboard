@@ -537,6 +537,7 @@ def logout():
     return redirect(url_for("login"))
 
 
+
 # =========================================================
 # DASHBOARD
 # =========================================================
@@ -548,23 +549,39 @@ def dashboard():
 
     if u.role == "ADMIN":
         projects = Project.query.order_by(Project.name).all()
+        project_ids = [p.id for p in projects]
+
+        selected = request.args.get("project_id", "").strip()
+
+        if selected == "all":
+            selected = "all"
+            selected_project_ids = project_ids
+
+        elif selected:
+            try:
+                selected_id = int(selected)
+            except ValueError:
+                abort(400)
+
+            if selected_id not in project_ids:
+                abort(403)
+
+            selected = selected_id
+            selected_project_ids = [selected_id]
+
+        else:
+            selected = projects[0].id if projects else None
+            selected_project_ids = [selected] if selected else []
+
     else:
         assigned_project = (
             db.session.get(Project, u.assigned_project_id)
             if u.assigned_project_id else None
         )
+
         projects = [assigned_project] if assigned_project else []
-
-    selected = request.args.get("project_id", type=int)
-
-    if u.role == "QC":
         selected = u.assigned_project_id
-
-    elif selected and selected not in [p.id for p in projects]:
-        abort(403)
-
-    elif not selected and projects:
-        selected = projects[0].id
+        selected_project_ids = [selected] if selected else []
 
     work_date = request.args.get(
         "date",
@@ -576,36 +593,57 @@ def dashboard():
     except (ValueError, TypeError):
         day = now_ph().date()
 
-    roster = (
-        Roster.query.filter_by(
-            project_id=selected,
-            active=True
-        ).order_by(Roster.qc_name).all()
-        if selected else []
-    )
+    # PROJECT NAME MAPPING
+    project_names = {
+        p.id: p.name
+        for p in projects
+        if p is not None
+    }
 
-    perf = (
-        Performance.query.filter_by(
-            project_id=selected,
-            work_date=day
-        ).order_by(Performance.qc_name).all()
-        if selected else []
-    )
+    if selected_project_ids:
+        roster = (
+            Roster.query.filter(
+                Roster.project_id.in_(selected_project_ids),
+                Roster.active.is_(True)
+            )
+            .order_by(Roster.project_id, Roster.qc_name)
+            .all()
+        )
 
-    ats = (
-        Attendance.query.filter_by(
-            project_id=selected,
-            work_date=day
-        ).all()
-        if selected else []
-    )
+        perf = (
+            Performance.query.filter(
+                Performance.project_id.in_(selected_project_ids),
+                Performance.work_date == day
+            )
+            .order_by(
+                Performance.project_id,
+                Performance.qc_name
+            )
+            .all()
+        )
+
+        ats = (
+            Attendance.query.filter(
+                Attendance.project_id.in_(selected_project_ids),
+                Attendance.work_date == day
+            ).all()
+        )
+
+    else:
+        roster = []
+        perf = []
+        ats = []
 
     present = sum(
         1 for a in ats
         if a.status in ("PRESENT", "UNDERTIME")
     )
 
-    absent = sum(1 for a in ats if a.status == "ABSENT")
+    absent = sum(
+        1 for a in ats
+        if a.status == "ABSENT"
+    )
+
     total = present + absent
     workload = sum(x.workload for x in perf)
 
@@ -617,11 +655,14 @@ def dashboard():
 
     avg_speed = sum(speeds) / len(speeds) if speeds else None
 
-    attendance_by_roster = {a.roster_id: a for a in ats}
+    attendance_by_roster = {
+        a.roster_id: a for a in ats
+    }
 
     return render_template(
         "dashboard.html",
         projects=projects,
+        project_names=project_names,
         selected=selected,
         day=day,
         roster=roster,
@@ -634,6 +675,12 @@ def dashboard():
         workload=workload,
         avg_speed=avg_speed
     )
+
+
+# =========================================================
+# ATTENDANCE
+# =========================================================
+
 
 
 # =========================================================
@@ -1050,6 +1097,7 @@ def upload_csv():
         project_id=project.id
     ))
 
+
 # =========================================================
 # EXPORT DATA TO ODS
 # =========================================================
@@ -1074,22 +1122,51 @@ def make_ods_response(dataframe, filename):
     )
 
 
-def get_export_project(project_id):
+def get_export_project_ids(project_value):
     u = current_user()
 
     if u.role == "QC":
         if not u.assigned_project_id:
             abort(403)
 
-        if project_id and project_id != u.assigned_project_id:
+        if project_value not in (None, "", "all",
+                                 str(u.assigned_project_id)):
             abort(403)
 
-        project_id = u.assigned_project_id
+        project_ids = [u.assigned_project_id]
 
-    elif project_id:
-        project_or_404(project_id)
+    else:
+        if project_value in (None, "", "all"):
+            project_ids = [
+                p.id for p in Project.query.order_by(Project.name).all()
+            ]
+        else:
+            try:
+                project_id = int(project_value)
+            except (ValueError, TypeError):
+                abort(400)
 
-    return project_id
+            project_or_404(project_id)
+            project_ids = [project_id]
+
+    return project_ids
+
+
+def export_project_label(project_ids):
+    if not project_ids:
+        return "No_Projects"
+
+    projects = (
+        Project.query.filter(Project.id.in_(project_ids))
+        .order_by(Project.name)
+        .all()
+    )
+
+    if len(projects) == 1:
+        name = projects[0].name
+        return secure_filename(name.replace(" ", "_"))
+
+    return "All_Projects"
 
 
 def parse_export_date(value):
@@ -1103,28 +1180,30 @@ def parse_export_date(value):
 
 
 # ---------------------------------------------------------
-# EXPORT QC PERFORMANCE
+# EXPORT QC PERFORMANCE - ALL PROJECTS / ALL DATES
 # ---------------------------------------------------------
 
 @app.get("/export/performance")
 @login_required
 def export_performance():
-    project_id = request.args.get("project_id", type=int)
-    work_date = parse_export_date(request.args.get("date"))
+    project_value = request.args.get("project_id")
+    project_ids = get_export_project_ids(project_value)
 
-    if not project_id or not work_date:
-        abort(400, description="Project and date are required.")
-
-    project_id = get_export_project(project_id)
-
-    records = Performance.query.filter_by(
-        project_id=project_id,
-        work_date=work_date
-    ).order_by(Performance.qc_name).all()
+    records = (
+        db.session.query(Performance, Project.name)
+        .join(Project, Performance.project_id == Project.id)
+        .filter(Performance.project_id.in_(project_ids))
+        .order_by(
+            Project.name,
+            Performance.work_date,
+            Performance.qc_name
+        )
+        .all()
+    )
 
     rows = []
 
-    for r in records:
+    for r, project_name in records:
         speed = (
             r.workload / r.manhours
             if r.manhours is not None and r.manhours > 0
@@ -1132,96 +1211,95 @@ def export_performance():
         )
 
         rows.append({
+            "PROJECT": project_name,
             "QC NAME": r.qc_name,
             "QC ASSIGNED": r.qc_assigned or "",
             "MANHOURS": r.manhours,
             "WORKLOAD": r.workload,
             "SPEED": round(speed, 2) if speed is not None else "",
-            "REMARKS": r.remarks or ""
+            "REMARKS": r.remarks or "",
+            "DATE": r.work_date
         })
 
     columns = [
+        "PROJECT",
         "QC NAME",
         "QC ASSIGNED",
         "MANHOURS",
         "WORKLOAD",
         "SPEED",
-        "REMARKS"
+        "REMARKS",
+        "DATE"
     ]
 
     dataframe = pd.DataFrame(rows, columns=columns)
+    project_label = export_project_label(project_ids)
 
     return make_ods_response(
         dataframe,
-        f"QC_Performance_{work_date.isoformat()}.ods"
+        f"QC_Performance_{project_label}.ods"
     )
 
-
 # ---------------------------------------------------------
-# EXPORT ATTENDANCE
+# EXPORT ATTENDANCE - ALL PROJECTS / ALL DATES
 # ---------------------------------------------------------
 
 @app.get("/export/attendance")
 @login_required
 def export_attendance():
-    project_id = request.args.get("project_id", type=int)
-    work_date = parse_export_date(request.args.get("date"))
-
-    if not project_id or not work_date:
-        abort(400, description="Project and date are required.")
-
-    project_id = get_export_project(project_id)
+    project_value = request.args.get("project_id")
+    project_ids = get_export_project_ids(project_value)
 
     attendance_records = (
-        db.session.query(Attendance, Roster)
+        db.session.query(Attendance, Roster, Project.name)
         .join(Roster, Attendance.roster_id == Roster.id)
-        .filter(
-            Attendance.project_id == project_id,
-            Attendance.work_date == work_date
+        .join(Project, Attendance.project_id == Project.id)
+        .filter(Attendance.project_id.in_(project_ids))
+        .order_by(
+            Project.name,
+            Attendance.work_date,
+            Roster.qc_name
         )
-        .order_by(Roster.qc_name)
         .all()
     )
 
     cut_times = (
-        db.session.query(CutTime, Attendance.roster_id)
-        .join(
-            Attendance,
-            CutTime.attendance_id == Attendance.id
-        )
-        .filter(
-            Attendance.project_id == project_id,
-            Attendance.work_date == work_date
-        )
+        db.session.query(CutTime, Attendance.id)
+        .join(Attendance, CutTime.attendance_id == Attendance.id)
+        .filter(Attendance.project_id.in_(project_ids))
         .order_by(CutTime.id)
         .all()
     )
 
-    cut_time_by_roster = {}
+    cut_time_by_attendance = {}
 
-    for cut_time, roster_id in cut_times:
+    for cut_time, attendance_id in cut_times:
         detail = (
             f"OUT: {cut_time.time_out} | "
             f"IN: {cut_time.time_in} | "
             f"DURATION: {cut_time.duration_minutes} minutes"
         )
 
-        cut_time_by_roster.setdefault(roster_id, []).append(detail)
+        cut_time_by_attendance.setdefault(
+            attendance_id, []
+        ).append(detail)
 
     rows = []
 
-    for attendance, roster in attendance_records:
+    for attendance, roster, project_name in attendance_records:
         rows.append({
+            "PROJECT": project_name,
             "QC NAME": roster.qc_name,
             "DATE": attendance.work_date,
             "STATUS": attendance.status,
             "TIME LEFT": attendance.time_left or "",
             "CUT-TIME DETAILS": "; ".join(
-                cut_time_by_roster.get(roster.id, [])
+                cut_time_by_attendance.get(attendance.id, [])
             )
         })
 
     columns = [
+        "PROJECT",
         "QC NAME",
         "DATE",
         "STATUS",
@@ -1230,12 +1308,12 @@ def export_attendance():
     ]
 
     dataframe = pd.DataFrame(rows, columns=columns)
+    project_label = export_project_label(project_ids)
 
     return make_ods_response(
         dataframe,
-        f"Attendance_{work_date.isoformat()}.ods"
+        f"Attendance_{project_label}.ods"
     )
-
 
 # ---------------------------------------------------------
 # EXPORT OVERTIME
@@ -1244,24 +1322,20 @@ def export_attendance():
 @app.get("/export/overtime")
 @login_required
 def export_overtime():
-    u = current_user()
+    project_value = request.args.get("project_id")
+    project_ids = get_export_project_ids(project_value)
 
-    project_id = request.args.get("project_id", type=int)
     selected_qc = request.args.get("qc_name", "").strip()
     selected_date = parse_export_date(
         request.args.get("ot_date")
     )
 
-    project_id = get_export_project(project_id)
-
     query = (
         db.session.query(OTRecord, Project.name, User.full_name)
         .join(Project, OTRecord.project_id == Project.id)
         .join(User, OTRecord.submitted_by == User.id)
+        .filter(OTRecord.project_id.in_(project_ids))
     )
-
-    if project_id:
-        query = query.filter(OTRecord.project_id == project_id)
 
     if selected_qc:
         query = query.filter(OTRecord.qc_name == selected_qc)
@@ -1270,6 +1344,7 @@ def export_overtime():
         query = query.filter(OTRecord.ot_date == selected_date)
 
     records = query.order_by(
+        Project.name,
         OTRecord.ot_date.desc(),
         OTRecord.created_at.desc()
     ).all()
@@ -1290,7 +1365,9 @@ def export_overtime():
             "REASON": record.reason,
             "SUBMITTED BY": submitter_name,
             "DATE SUBMITTED": (
-                created_at.astimezone(PH_TZ).strftime("%Y-%m-%d %I:%M %p")
+                created_at.astimezone(PH_TZ).strftime(
+                    "%Y-%m-%d %I:%M %p"
+                )
                 if created_at else ""
             )
         })
@@ -1306,11 +1383,13 @@ def export_overtime():
     ]
 
     dataframe = pd.DataFrame(rows, columns=columns)
+    project_label = export_project_label(project_ids)
 
     return make_ods_response(
         dataframe,
-        "Overtime_Records.ods"
+        f"Overtime_{project_label}.ods"
     )
+
 
 # =========================================================
 # ADMIN - PROJECT MANAGEMENT
