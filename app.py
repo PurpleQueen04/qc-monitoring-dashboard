@@ -556,7 +556,7 @@ def dashboard():
 
         # New multi-select parameter.
         requested_ids = request.args.getlist("project_ids")
-
+        
         # Backward compatibility with existing project_id links/forms.
         if not requested_ids:
             old_selected = request.args.get("project_id", "").strip()
@@ -566,10 +566,10 @@ def dashboard():
             elif old_selected:
                 requested_ids = [old_selected]
             else:
-    # Default: select all projects.
-    requested_ids = [
-        str(pid) for pid in allowed_ids
-    ]
+                # Default: select all projects.
+                requested_ids = [
+                    str(pid) for pid in allowed_ids
+                ]
     
 
         try:
@@ -691,6 +691,7 @@ def dashboard():
 
 
 
+
 # =========================================================
 # ATTENDANCE
 # =========================================================
@@ -700,17 +701,53 @@ def dashboard():
 def update_attendance(roster_id):
     roster = db.session.get(Roster, roster_id)
 
+    # Validate roster and project access first.
     if not roster or roster.project_id not in allowed_project_ids():
         abort(403)
 
+    # Preserve selected projects from the dashboard.
+    selected_ids = request.form.getlist("project_ids")
+
+    if not selected_ids:
+        selected_ids = [str(roster.project_id)]
+
+    # Validate submitted project IDs.
+    try:
+        selected_ids = list(dict.fromkeys(
+            int(pid) for pid in selected_ids
+        ))
+    except (ValueError, TypeError):
+        abort(400)
+
+    # Prevent unauthorized project selection.
+    if any(pid not in allowed_project_ids() for pid in selected_ids):
+        abort(403)
+
+    # Ensure the roster's project is included in the selection.
+    if roster.project_id not in selected_ids:
+        selected_ids.append(roster.project_id)
+
+    # Helper for preserving dashboard filters.
+    def dashboard_redirect(work_date=None):
+        redirect_args = {
+            "project_ids": selected_ids
+        }
+
+        if work_date:
+            redirect_args["date"] = work_date.isoformat()
+
+        return redirect(url_for("dashboard", **redirect_args))
+
+    # Validate attendance date.
     try:
         work_date = date.fromisoformat(
             request.form.get("work_date", "")
         )
     except (ValueError, TypeError):
         flash("Invalid attendance date.", "error")
-        return redirect(url_for("dashboard"))
+        return dashboard_redirect()
 
+    # Validate attendance status.
     status = request.form.get(
         "status", ""
     ).strip().upper()
@@ -739,12 +776,7 @@ def update_attendance(roster_id):
             "MATERNITY"
         ):
             flash("Please select a valid Leave Type.", "error")
-
-            return redirect(url_for(
-                "dashboard",
-                project_id=roster.project_id,
-                date=work_date.isoformat()
-            ))
+            return dashboard_redirect(work_date)
 
     # TIME LEFT VALIDATION
     time_left = request.form.get(
@@ -753,12 +785,7 @@ def update_attendance(roster_id):
 
     if status == "UNDERTIME" and not time_left:
         flash("Time Left is required for UNDERTIME.", "error")
-
-        return redirect(url_for(
-            "dashboard",
-            project_id=roster.project_id,
-            date=work_date.isoformat()
-        ))
+        return dashboard_redirect(work_date)
 
     if status != "UNDERTIME":
         time_left = None
@@ -793,11 +820,8 @@ def update_attendance(roster_id):
 
     flash("Attendance saved.", "success")
 
-    return redirect(url_for(
-        "dashboard",
-        project_id=roster.project_id,
-        date=work_date.isoformat()
-    ))
+    return dashboard_redirect(work_date)
+
 
 
 # =========================================================
@@ -809,18 +833,57 @@ def update_attendance(roster_id):
 def add_cut_time(roster_id):
     roster = db.session.get(Roster, roster_id)
 
+    # Validate roster and project access first.
     if not roster or roster.project_id not in allowed_project_ids():
         abort(403)
 
+    # Preserve selected projects from dashboard.
+    selected_ids = request.form.getlist("project_ids")
+
+    if not selected_ids:
+        selected_ids = [str(roster.project_id)]
+
+    # Validate submitted project IDs.
     try:
-        work_date = date.fromisoformat(request.form.get("work_date", ""))
+        selected_ids = list(dict.fromkeys(
+            int(pid) for pid in selected_ids
+        ))
+    except (ValueError, TypeError):
+        abort(400)
+
+    # Prevent unauthorized project selection.
+    if any(pid not in allowed_project_ids() for pid in selected_ids):
+        abort(403)
+
+    # Ensure roster project is included.
+    if roster.project_id not in selected_ids:
+        selected_ids.append(roster.project_id)
+
+    # Helper to preserve dashboard filters.
+    def dashboard_redirect(work_date=None):
+        redirect_args = {
+            "project_ids": selected_ids
+        }
+
+        if work_date:
+            redirect_args["date"] = work_date.isoformat()
+
+        return redirect(url_for("dashboard", **redirect_args))
+
+    # Validate cut-time date.
+    try:
+        work_date = date.fromisoformat(
+            request.form.get("work_date", "")
+        )
     except (ValueError, TypeError):
         flash("Invalid cut-time date.", "error")
-        return redirect(url_for("dashboard"))
+        return dashboard_redirect()
 
-    out_s = request.form.get("time_out", "")
-    in_s = request.form.get("time_in", "")
+    # Get time values.
+    out_s = request.form.get("time_out", "").strip()
+    in_s = request.form.get("time_in", "").strip()
 
+    # Validate time values.
     try:
         t1 = time.fromisoformat(out_s)
         t2 = time.fromisoformat(in_s)
@@ -833,14 +896,18 @@ def add_cut_time(roster_id):
         if mins == 0:
             raise ValueError()
 
-    except ValueError:
-        flash("Enter valid different Time Out and Time In values.", "error")
-        return redirect(url_for(
-            "dashboard",
-            project_id=roster.project_id,
-            date=work_date.isoformat()
-        ))
+    except (ValueError, TypeError):
+        flash(
+            "Enter valid different Time Out and Time In values.",
+            "error"
+        )
+        return dashboard_redirect(work_date)
 
+    # Normalize time format.
+    out_s = t1.strftime("%H:%M")
+    in_s = t2.strftime("%H:%M")
+
+    # Find existing attendance or create new.
     a = Attendance.query.filter_by(
         roster_id=roster.id,
         work_date=work_date
@@ -854,9 +921,13 @@ def add_cut_time(roster_id):
             status="PRESENT",
             updated_by=current_user().id
         )
+
         db.session.add(a)
+
+        # Generate attendance ID before creating CutTime.
         db.session.flush()
 
+    # Save cut-time session.
     db.session.add(
         CutTime(
             attendance_id=a.id,
@@ -869,17 +940,15 @@ def add_cut_time(roster_id):
 
     audit(
         "CUT_TIME_ADD",
-        f"{roster.qc_name} | {work_date} | {out_s}-{in_s} | {mins} minutes"
+        f"{roster.qc_name} | {work_date} | "
+        f"{out_s}-{in_s} | {mins} minutes"
     )
+
     db.session.commit()
 
     flash("Cut-time session added.", "success")
 
-    return redirect(url_for(
-        "dashboard",
-        project_id=roster.project_id,
-        date=work_date.isoformat()
-    ))
+    return dashboard_redirect(work_date)
 
 
 
@@ -1284,32 +1353,43 @@ def make_ods_response(dataframe, filename):
     )
 
 
-def get_export_project_ids(project_value):
-    u = current_user()
+def get_export_project_ids():
+    submitted_ids = request.args.getlist("project_ids")
 
-    if u.role == "QC":
-        if not u.assigned_project_id:
-            abort(403)
+    # Backward compatibility with single project_id.
+    if not submitted_ids:
+        project_value = request.args.get("project_id", "").strip()
 
-        if project_value not in (None, "", "all",
-                                 str(u.assigned_project_id)):
-            abort(403)
-
-        project_ids = [u.assigned_project_id]
-
-    else:
-        if project_value in (None, "", "all"):
-            project_ids = [
-                p.id for p in Project.query.order_by(Project.name).all()
+        if project_value == "all" or not project_value:
+            submitted_ids = [
+                str(pid) for pid in allowed_project_ids()
             ]
         else:
-            try:
-                project_id = int(project_value)
-            except (ValueError, TypeError):
-                abort(400)
+            submitted_ids = [project_value]
 
-            project_or_404(project_id)
-            project_ids = [project_id]
+    try:
+        project_ids = list(dict.fromkeys(
+            int(pid) for pid in submitted_ids
+        ))
+    except (ValueError, TypeError):
+        abort(400)
+
+    allowed_ids = allowed_project_ids()
+
+    if not project_ids:
+        abort(400, description="No projects selected.")
+
+    if any(pid not in allowed_ids for pid in project_ids):
+        abort(403)
+
+    existing_ids = {
+        p.id for p in Project.query.filter(
+            Project.id.in_(project_ids)
+        ).all()
+    }
+
+    if existing_ids != set(project_ids):
+        abort(404)
 
     return project_ids
 
@@ -1348,8 +1428,7 @@ def parse_export_date(value):
 @app.get("/export/performance")
 @login_required
 def export_performance():
-    project_value = request.args.get("project_id")
-    project_ids = get_export_project_ids(project_value)
+    project_ids = get_export_project_ids()
 
     records = (
         db.session.query(Performance, Project.name)
@@ -1410,8 +1489,7 @@ def export_performance():
 @app.get("/export/attendance")
 @login_required
 def export_attendance():
-    project_value = request.args.get("project_id")
-    project_ids = get_export_project_ids(project_value)
+    project_ids = get_export_project_ids()
 
     attendance_records = (
         db.session.query(Attendance, Roster, Project.name)
@@ -1488,8 +1566,7 @@ def export_attendance():
 @app.get("/export/overtime")
 @login_required
 def export_overtime():
-    project_value = request.args.get("project_id")
-    project_ids = get_export_project_ids(project_value)
+    project_ids = get_export_project_ids()
 
     selected_qc = request.args.get("qc_name", "").strip()
     selected_date = parse_export_date(
