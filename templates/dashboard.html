@@ -1,4 +1,4 @@
-```html
+
 {% extends "base.html" %}
 
 {% block body %}
@@ -411,6 +411,39 @@
             </form>
 
 
+            <!-- CUT-TIME HISTORY -->
+            <div class="cut-time-history">
+                <b>Cut-Time History</b>
+
+                {% if person.cut_times %}
+                    {% for ct in person.cut_times %}
+                    <div class="cut-time-entry">
+                        <span>
+                            OUT: {{ ct.time_out }}
+                            – IN: {{ ct.time_in }}
+                        </span>
+
+                        <strong>
+                            {{ ct.duration_minutes }} minutes
+                        </strong>
+                    </div>
+                    {% endfor %}
+
+                    <div class="cut-time-total">
+                        <span>Total Cut-Time</span>
+
+                        <strong>
+                            {{ person.total_cut_time }} minutes
+                        </strong>
+                    </div>
+                {% else %}
+                    <small class="muted">
+                        No cut-time sessions for this date.
+                    </small>
+                {% endif %}
+            </div>
+
+
             {% if a %}
             <small class="muted">
                 Last updated
@@ -540,7 +573,7 @@ updateProjectSelection();
 </script>
 
 
-<!-- EXPORT BUTTON STYLE -->
+<!-- EXPORT BUTTON AND CUT-TIME HISTORY STYLE -->
 <style>
 .export-btn {
     display: inline-block;
@@ -626,6 +659,45 @@ updateProjectSelection();
     font-weight: 600;
     text-transform: none;
     letter-spacing: normal;
+}
+
+
+/* CUT-TIME HISTORY */
+.cut-time-history {
+    margin-top: 12px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+}
+
+.cut-time-history > b {
+    display: block;
+    margin-bottom: 10px;
+}
+
+.cut-time-entry {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+}
+
+.cut-time-entry strong,
+.cut-time-total strong {
+    white-space: nowrap;
+}
+
+.cut-time-total {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 10px;
+    font-size: 14px;
+    font-weight: 700;
 }
 
 </style>
