@@ -2728,17 +2728,24 @@ def ot_records():
 
 
 # =========================================================
-# ADMIN - EDIT OT RECORD
+# EDIT OT RECORD
 # =========================================================
 
 @app.route("/admin/ot/<int:ot_id>/edit", methods=["GET", "POST"])
 @login_required
-@admin_required
 def edit_ot(ot_id):
+    u = current_user()
+
     record = db.session.get(OTRecord, ot_id)
 
     if not record:
         abort(404)
+
+    # Enforce project access.
+    allowed_ids = allowed_project_ids()
+
+    if record.project_id not in allowed_ids:
+        abort(403)
 
     project = db.session.get(Project, record.project_id)
 
@@ -2750,20 +2757,40 @@ def edit_ot(ot_id):
         reason = request.form.get("reason", "").strip()
 
         try:
-            ot_date = date.fromisoformat(request.form.get("ot_date", ""))
-            ot_hours = float(request.form.get("ot_hours", ""))
+            ot_date = date.fromisoformat(
+                request.form.get("ot_date", "")
+            )
+            ot_hours = float(
+                request.form.get("ot_hours", "")
+            )
         except (ValueError, TypeError):
-            flash("Enter a valid OT date and OT hours.", "error")
-            return redirect(url_for("edit_ot", ot_id=record.id))
+            flash(
+                "Enter a valid OT date and OT hours.",
+                "error"
+            )
+            return redirect(
+                url_for("edit_ot", ot_id=record.id)
+            )
 
         if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
-            flash("OT hours must be greater than 0 and not more than 24.", "error")
-            return redirect(url_for("edit_ot", ot_id=record.id))
+            flash(
+                "OT hours must be greater than 0 and not more than 24.",
+                "error"
+            )
+            return redirect(
+                url_for("edit_ot", ot_id=record.id)
+            )
 
         if not qc_name or not reason:
-            flash("QC Name and Reason are required.", "error")
-            return redirect(url_for("edit_ot", ot_id=record.id))
+            flash(
+                "QC Name and Reason are required.",
+                "error"
+            )
+            return redirect(
+                url_for("edit_ot", ot_id=record.id)
+            )
 
+        # QC must belong to the same project as this OT record.
         if not Roster.query.filter_by(
             project_id=record.project_id,
             qc_name=qc_name
@@ -2771,7 +2798,8 @@ def edit_ot(ot_id):
             abort(403)
 
         old_details = (
-            f"{record.qc_name} | {record.ot_date} | {record.ot_hours} hours"
+            f"{record.qc_name} | {record.ot_date} | "
+            f"{record.ot_hours} hours"
         )
 
         record.qc_name = qc_name
@@ -2781,12 +2809,19 @@ def edit_ot(ot_id):
 
         audit(
             "OT_UPDATE",
-            f"OT #{record.id} | Old: {old_details} | "
-            f"New: {qc_name} | {ot_date} | {ot_hours} hours"
+            f"OT #{record.id} | Project: {project.name} | "
+            f"Old: {old_details} | "
+            f"New: {qc_name} | {ot_date} | "
+            f"{ot_hours} hours"
         )
+
         db.session.commit()
 
-        flash("OT record updated successfully.", "success")
+        flash(
+            "OT record updated successfully.",
+            "success"
+        )
+
         return redirect(url_for("ot_records"))
 
     roster = Roster.query.filter_by(
