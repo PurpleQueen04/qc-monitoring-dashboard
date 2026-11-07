@@ -288,6 +288,7 @@ def admin_required(fn):
         u = current_user()
 
         if not u or not u.active:
+            session.clear()
             return redirect(url_for("login"))
 
         if u.role != "ADMIN":
@@ -296,7 +297,6 @@ def admin_required(fn):
         return fn(*args, **kwargs)
 
     return wrapper
-
 
 def allowed_project_ids():
     u = current_user()
@@ -307,7 +307,76 @@ def allowed_project_ids():
     if u.role == "ADMIN":
         return [p.id for p in Project.query.all()]
 
-    return sorted({p.id for p in u.assigned_projects})
+    # Include current multi-project assignments.
+    ids = {p.id for p in u.assigned_projects}
+
+    # Backward compatibility for legacy assignments.
+    if u.assigned_project_id:
+        ids.add(u.assigned_project_id)
+
+    return sorted(ids)
+
+
+def get_qc_shared_rosters(qc_name):
+    """
+    Get all matching roster entries for one QC account
+    across all projects assigned to that account.
+
+    Includes inactive roster entries so existing historical
+    attendance records can be preserved and synchronized.
+    """
+
+    normalized_name = normalize_text(qc_name)
+
+    if not normalized_name:
+        return []
+
+    matching_users = [
+        user
+        for user in User.query.filter_by(
+            role="QC",
+            active=True
+        ).all()
+        if normalize_text(user.full_name) == normalized_name
+    ]
+
+    if len(matching_users) != 1:
+        return []
+
+    qc_user = matching_users[0]
+
+    assigned_ids = {
+        project.id for project in qc_user.assigned_projects
+    }
+
+    if qc_user.assigned_project_id:
+        assigned_ids.add(qc_user.assigned_project_id)
+
+    if not assigned_ids:
+        return []
+
+    actor = current_user()
+
+    if actor and actor.role != "ADMIN":
+        actor_allowed_ids = set(allowed_project_ids())
+
+        if not assigned_ids.issubset(actor_allowed_ids):
+            return []
+
+    # Include active and inactive roster entries.
+    rosters = Roster.query.filter(
+        Roster.project_id.in_(assigned_ids)
+    ).order_by(
+        Roster.project_id,
+        Roster.qc_name
+    ).all()
+
+    return [
+        roster
+        for roster in rosters
+        if normalize_text(roster.qc_name) == normalized_name
+    ]
+    
 
 
 def project_or_404(project_id):
@@ -586,61 +655,46 @@ def logout():
 def dashboard():
     u = current_user()
 
-    # -----------------------------------------
-    # GET PROJECTS ALLOWED FOR THIS USER
-    # -----------------------------------------
     if u.role == "ADMIN":
         projects = Project.query.order_by(Project.name).all()
         allowed_ids = [p.id for p in projects]
     else:
         allowed_ids = allowed_project_ids()
 
-        projects = (
-            Project.query
-            .filter(Project.id.in_(allowed_ids))
-            .order_by(Project.name)
-            .all()
-        )
+        projects = Project.query.filter(
+            Project.id.in_(allowed_ids)
+        ).order_by(Project.name).all()
 
-    # QC must have at least one assigned project.
     if u.role != "ADMIN" and not allowed_ids:
         abort(403, description="No assigned projects.")
 
-    # -----------------------------------------
-    # READ SELECTED PROJECTS
-    # -----------------------------------------
+    # -----------------------------------------------------
+    # PROJECT FILTER
+    # -----------------------------------------------------
+
     requested_ids = [
         pid.strip()
         for pid in request.args.getlist("project_ids")
         if pid.strip()
     ]
 
-    # Backward compatibility with old project_id links.
     if not requested_ids:
-        old_selected = request.args.get(
-            "project_id", ""
-        ).strip()
+        old_selected = request.args.get("project_id", "").strip()
 
         if old_selected == "all":
             requested_ids = [str(pid) for pid in allowed_ids]
-
         elif old_selected:
             requested_ids = [old_selected]
-
         else:
-            # Default: all projects assigned/available.
             requested_ids = [str(pid) for pid in allowed_ids]
 
     try:
-        requested_ids = list(dict.fromkeys(
-            int(pid) for pid in requested_ids
-        ))
+        requested_ids = list(
+            dict.fromkeys(int(pid) for pid in requested_ids)
+        )
     except (ValueError, TypeError):
         abort(400)
 
-    # -----------------------------------------
-    # SECURITY VALIDATION
-    # -----------------------------------------
     if any(pid not in allowed_ids for pid in requested_ids):
         abort(403)
 
@@ -649,9 +703,10 @@ def dashboard():
 
     selected_project_ids = requested_ids
 
-    # -----------------------------------------
+    # -----------------------------------------------------
     # WORK DATE
-    # -----------------------------------------
+    # -----------------------------------------------------
+
     work_date = request.args.get(
         "date",
         now_ph().date().isoformat()
@@ -662,78 +717,43 @@ def dashboard():
     except (ValueError, TypeError):
         day = now_ph().date()
 
-    # -----------------------------------------
-    # PROJECT NAME MAPPING
-    # -----------------------------------------
     project_names = {
-        p.id: p.name
-        for p in projects
+        p.id: p.name for p in projects
     }
 
-    # -----------------------------------------
-    # LOAD DASHBOARD DATA
-    # -----------------------------------------
+    # -----------------------------------------------------
+    # PERFORMANCE REMAINS PROJECT-BASED
+    # -----------------------------------------------------
+
     if selected_project_ids:
-        roster = (
-            Roster.query
-            .filter(
-                Roster.project_id.in_(selected_project_ids),
-                Roster.active.is_(True)
-            )
-            .order_by(
-                Roster.project_id,
-                Roster.qc_name
-            )
-            .all()
-        )
+        perf = Performance.query.filter(
+            Performance.project_id.in_(selected_project_ids),
+            Performance.work_date == day
+        ).order_by(
+            Performance.project_id,
+            Performance.qc_name
+        ).all()
 
-        perf = (
-            Performance.query
-            .filter(
-                Performance.project_id.in_(selected_project_ids),
-                Performance.work_date == day
-            )
-            .order_by(
-                Performance.project_id,
-                Performance.qc_name
-            )
-            .all()
-        )
-
-        ats = (
-            Attendance.query
-            .filter(
-                Attendance.project_id.in_(selected_project_ids),
-                Attendance.work_date == day
-            )
-            .all()
-        )
+        selected_rosters = Roster.query.filter(
+            Roster.project_id.in_(selected_project_ids),
+            Roster.active.is_(True)
+        ).order_by(
+            Roster.project_id,
+            Roster.qc_name
+        ).all()
 
     else:
-        roster = []
         perf = []
-        ats = []
+        selected_rosters = []
 
-    # -----------------------------------------
-    # SUMMARY
-    # -----------------------------------------
-    present = sum(
-        1 for a in ats
-        if a.status in ("PRESENT", "UNDERTIME")
+    workload = sum(
+        record.workload for record in perf
     )
-
-    absent = sum(
-        1 for a in ats
-        if a.status == "ABSENT"
-    )
-
-    total = present + absent
-    workload = sum(x.workload for x in perf)
 
     speeds = [
-        x.workload / x.manhours
-        for x in perf
-        if x.manhours and x.manhours > 0
+        record.workload / record.manhours
+        for record in perf
+        if record.manhours and record.manhours > 0
     ]
 
     avg_speed = (
@@ -741,13 +761,199 @@ def dashboard():
         if speeds else None
     )
 
-    attendance_by_roster = {
-        a.roster_id: a for a in ats
-    }
+    # -----------------------------------------------------
+    # GROUP ATTENDANCE BY QC ACCOUNT
+    # ONE CARD PER QC
+    # -----------------------------------------------------
 
-    # -----------------------------------------
-    # RENDER DASHBOARD
-    # -----------------------------------------
+    grouped_rosters = {}
+
+    for person in selected_rosters:
+        normalized_name = normalize_text(person.qc_name)
+
+        matching_users = [
+            user
+            for user in User.query.filter_by(
+                role="QC",
+                active=True
+            ).all()
+            if normalize_text(user.full_name) == normalized_name
+        ]
+
+        if len(matching_users) == 1:
+            qc_user = matching_users[0]
+            group_key = f"user:{qc_user.id}"
+
+            shared_rosters = get_qc_shared_rosters(
+                person.qc_name
+            )
+
+            # Fallback for display only if shared records
+            # cannot be resolved safely.
+            if not shared_rosters:
+                shared_rosters = [person]
+
+        else:
+            # Avoid combining different or ambiguous accounts
+            # just because their names are the same.
+            group_key = f"roster:{person.id}"
+            shared_rosters = [person]
+
+        if group_key not in grouped_rosters:
+            grouped_rosters[group_key] = {
+                "qc_name": person.qc_name,
+                "roster": person,
+                "roster_id": person.id,
+                "shared_rosters": shared_rosters,
+                "project_names": set()
+            }
+
+        group = grouped_rosters[group_key]
+
+        for shared_roster in group["shared_rosters"]:
+            group["project_names"].add(
+                project_names.get(
+                    shared_roster.project_id,
+                    "Unknown Project"
+                )
+            )
+                    
+        # Prefer a representative roster from the
+        # currently selected projects.
+        if person.project_id in selected_project_ids:
+            group["roster"] = person
+            group["roster_id"] = person.id
+
+    
+    # -----------------------------------------------------
+    # LOAD SHARED ATTENDANCE RECORDS AND CUT-TIME HISTORY
+    # -----------------------------------------------------
+
+    roster_groups = []
+
+    for group in grouped_rosters.values():
+        shared_rosters = group["shared_rosters"]
+
+        shared_roster_ids = [
+            roster.id for roster in shared_rosters
+        ]
+
+        attendance_records = Attendance.query.filter(
+            Attendance.roster_id.in_(shared_roster_ids),
+            Attendance.work_date == day
+        ).order_by(
+            Attendance.id.desc()
+        ).all() if shared_roster_ids else []
+
+        # Select the most recently updated attendance record.
+        attendance = None
+
+        if attendance_records:
+            attendance = max(
+                attendance_records,
+                key=lambda record: (
+                    record.updated_at.isoformat()
+                    if record.updated_at else "",
+                    record.id
+                )
+            )
+
+        # Retrieve cut-time sessions for this selected date
+        # across all shared attendance records.
+        attendance_ids = [
+            record.id for record in attendance_records
+        ]
+
+        cut_time_records = CutTime.query.filter(
+            CutTime.attendance_id.in_(attendance_ids)
+        ).order_by(
+            CutTime.id
+        ).all() if attendance_ids else []
+
+        # Group cut-time sessions by attendance record.
+        cut_times_by_attendance = {}
+
+        for cut_time in cut_time_records:
+            cut_times_by_attendance.setdefault(
+                cut_time.attendance_id, []
+            ).append(cut_time)
+
+        # Prefer the representative roster's cut-time history.
+        # This prevents displaying duplicate sessions copied
+        # across the QC's assigned projects.
+        preferred_attendance = next(
+            (
+                record
+                for record in attendance_records
+                if record.roster_id == group["roster_id"]
+                and cut_times_by_attendance.get(record.id)
+            ),
+            None
+        )
+
+        # If the representative project has no cut-time records,
+        # use another shared attendance record that has sessions.
+        if not preferred_attendance:
+            preferred_attendance = next(
+                (
+                    record
+                    for record in attendance_records
+                    if cut_times_by_attendance.get(record.id)
+                ),
+                None
+            )
+
+        displayed_cut_times = (
+            cut_times_by_attendance.get(
+                preferred_attendance.id, []
+            )
+            if preferred_attendance else []
+        )
+
+        total_cut_time = sum(
+            item.duration_minutes
+            for item in displayed_cut_times
+        )
+
+        roster_groups.append({
+            "qc_name": group["qc_name"],
+            "roster": group["roster"],
+            "roster_id": group["roster_id"],
+            "attendance": attendance,
+            "cut_times": displayed_cut_times,
+            "total_cut_time": total_cut_time,
+            "project_label": ", ".join(
+                sorted(group["project_names"])
+            )
+        })
+
+    roster_groups.sort(
+        key=lambda item: item["qc_name"].casefold()
+    )
+
+    # -----------------------------------------------------
+    # UNIQUE QC ATTENDANCE SUMMARY
+    # -----------------------------------------------------
+
+    present = sum(
+        1
+        for group in roster_groups
+        if group["attendance"]
+        and group["attendance"].status in (
+            "PRESENT",
+            "UNDERTIME"
+        )
+    )
+
+    absent = sum(
+        1
+        for group in roster_groups
+        if group["attendance"]
+        and group["attendance"].status == "ABSENT"
+    )
+
+    total = present + absent
+
     return render_template(
         "dashboard.html",
         projects=projects,
@@ -755,9 +961,14 @@ def dashboard():
         selected=selected_project_ids,
         selected_project_ids=selected_project_ids,
         day=day,
-        roster=roster,
+
+        # Keep the original roster variable available.
+        roster=selected_rosters,
+
+        # New grouped attendance data.
+        roster_groups=roster_groups,
+
         perf=perf,
-        attendance_by_roster=attendance_by_roster,
         present=present,
         absent=absent,
         present_pct=round(present / total * 100) if total else 0,
@@ -765,6 +976,7 @@ def dashboard():
         workload=workload,
         avg_speed=avg_speed
     )
+
 
 
 
@@ -777,17 +989,14 @@ def dashboard():
 def update_attendance(roster_id):
     roster = db.session.get(Roster, roster_id)
 
-    # Validate roster and project access first.
     if not roster or roster.project_id not in allowed_project_ids():
         abort(403)
 
-    # Preserve selected projects from the dashboard.
     selected_ids = request.form.getlist("project_ids")
 
     if not selected_ids:
         selected_ids = [str(roster.project_id)]
 
-    # Validate submitted project IDs.
     try:
         selected_ids = list(dict.fromkeys(
             int(pid) for pid in selected_ids
@@ -795,26 +1004,20 @@ def update_attendance(roster_id):
     except (ValueError, TypeError):
         abort(400)
 
-    # Prevent unauthorized project selection.
     if any(pid not in allowed_project_ids() for pid in selected_ids):
         abort(403)
 
-    # Ensure the roster's project is included in the selection.
     if roster.project_id not in selected_ids:
         selected_ids.append(roster.project_id)
 
-    # Helper for preserving dashboard filters.
     def dashboard_redirect(work_date=None):
-        redirect_args = {
-            "project_ids": selected_ids
-        }
+        redirect_args = {"project_ids": selected_ids}
 
         if work_date:
             redirect_args["date"] = work_date.isoformat()
 
         return redirect(url_for("dashboard", **redirect_args))
 
-    # Validate attendance date.
     try:
         work_date = date.fromisoformat(
             request.form.get("work_date", "")
@@ -823,7 +1026,6 @@ def update_attendance(roster_id):
         flash("Invalid attendance date.", "error")
         return dashboard_redirect()
 
-    # Validate attendance status.
     status = request.form.get(
         "status", ""
     ).strip().upper()
@@ -838,7 +1040,6 @@ def update_attendance(roster_id):
     if status not in allowed_statuses:
         abort(400)
 
-    # LEAVE TYPE VALIDATION
     leave_type = None
 
     if status == "LEAVE":
@@ -854,7 +1055,6 @@ def update_attendance(roster_id):
             flash("Please select a valid Leave Type.", "error")
             return dashboard_redirect(work_date)
 
-    # TIME LEFT VALIDATION
     time_left = request.form.get(
         "time_left", ""
     ).strip() or None
@@ -866,35 +1066,50 @@ def update_attendance(roster_id):
     if status != "UNDERTIME":
         time_left = None
 
-    # FIND EXISTING ATTENDANCE OR CREATE NEW
-    a = Attendance.query.filter_by(
-        roster_id=roster.id,
-        work_date=work_date
-    ).first()
+    # Get this QC's roster entries across all assigned projects.
+    shared_rosters = get_qc_shared_rosters(roster.qc_name)
 
-    if not a:
-        a = Attendance(
-            roster_id=roster.id,
-            project_id=roster.project_id,
+    if not shared_rosters or roster.id not in {
+        item.id for item in shared_rosters
+    }:
+        abort(403)
+
+    # Update or create attendance for every assigned project.
+    for shared_roster in shared_rosters:
+
+        attendance = Attendance.query.filter_by(
+            roster_id=shared_roster.id,
             work_date=work_date
-        )
-        db.session.add(a)
+        ).first()
 
-    # SAVE ATTENDANCE
-    a.status = status
-    a.leave_type = leave_type
-    a.time_left = time_left
-    a.updated_by = current_user().id
+        # Do not create new attendance for inactive rosters.
+        # Existing historical attendance may still be updated.
+        if not shared_roster.active and not attendance:
+            continue
+
+        if not attendance:
+            attendance = Attendance(
+                roster_id=shared_roster.id,
+                project_id=shared_roster.project_id,
+                work_date=work_date
+            )
+            db.session.add(attendance)
+
+        attendance.status = status
+        attendance.leave_type = leave_type
+        attendance.time_left = time_left
+        attendance.updated_by = current_user().id
 
     audit(
         "ATTENDANCE_UPDATE",
         f"{roster.qc_name} | {work_date} | "
-        f"{status} | Leave Type: {leave_type or 'N/A'}"
+        f"{status} | Leave Type: {leave_type or 'N/A'} | "
+        f"Shared across assigned projects"
     )
 
     db.session.commit()
 
-    flash("Attendance saved.", "success")
+    flash("Attendance saved across assigned projects.", "success")
 
     return dashboard_redirect(work_date)
 
@@ -909,17 +1124,18 @@ def update_attendance(roster_id):
 def add_cut_time(roster_id):
     roster = db.session.get(Roster, roster_id)
 
-    # Validate roster and project access first.
     if not roster or roster.project_id not in allowed_project_ids():
         abort(403)
 
-    # Preserve selected projects from dashboard.
+    # Do not allow adding cut-time from an inactive roster.
+    if not roster.active:
+        abort(403)
+
     selected_ids = request.form.getlist("project_ids")
 
     if not selected_ids:
         selected_ids = [str(roster.project_id)]
 
-    # Validate submitted project IDs.
     try:
         selected_ids = list(dict.fromkeys(
             int(pid) for pid in selected_ids
@@ -927,26 +1143,20 @@ def add_cut_time(roster_id):
     except (ValueError, TypeError):
         abort(400)
 
-    # Prevent unauthorized project selection.
     if any(pid not in allowed_project_ids() for pid in selected_ids):
         abort(403)
 
-    # Ensure roster project is included.
     if roster.project_id not in selected_ids:
         selected_ids.append(roster.project_id)
 
-    # Helper to preserve dashboard filters.
     def dashboard_redirect(work_date=None):
-        redirect_args = {
-            "project_ids": selected_ids
-        }
+        redirect_args = {"project_ids": selected_ids}
 
         if work_date:
             redirect_args["date"] = work_date.isoformat()
 
         return redirect(url_for("dashboard", **redirect_args))
 
-    # Validate cut-time date.
     try:
         work_date = date.fromisoformat(
             request.form.get("work_date", "")
@@ -955,11 +1165,26 @@ def add_cut_time(roster_id):
         flash("Invalid cut-time date.", "error")
         return dashboard_redirect()
 
-    # Get time values.
+    # Resolve shared QC rosters before saving anything.
+    shared_rosters = get_qc_shared_rosters(roster.qc_name)
+
+    if not shared_rosters or roster.id not in {
+        item.id for item in shared_rosters
+    }:
+        abort(403)
+
+    # Only active shared rosters receive new cut-time sessions.
+    active_shared_rosters = [
+        item for item in shared_rosters
+        if item.active
+    ]
+
+    if not active_shared_rosters:
+        abort(403)
+
     out_s = request.form.get("time_out", "").strip()
     in_s = request.form.get("time_in", "").strip()
 
-    # Validate time values.
     try:
         t1 = time.fromisoformat(out_s)
         t2 = time.fromisoformat(in_s)
@@ -979,52 +1204,86 @@ def add_cut_time(roster_id):
         )
         return dashboard_redirect(work_date)
 
-    # Normalize time format.
     out_s = t1.strftime("%H:%M")
     in_s = t2.strftime("%H:%M")
 
-    # Find existing attendance or create new.
-    a = Attendance.query.filter_by(
-        roster_id=roster.id,
-        work_date=work_date
-    ).first()
-
-    if not a:
-        a = Attendance(
+    try:
+        # Use the source project's attendance as the default
+        # when another project's attendance record is missing.
+        source_attendance = Attendance.query.filter_by(
             roster_id=roster.id,
-            project_id=roster.project_id,
-            work_date=work_date,
-            status="PRESENT",
-            updated_by=current_user().id
+            work_date=work_date
+        ).first()
+
+        # Add the same cut-time session across assigned projects.
+        for shared_roster in active_shared_rosters:
+
+            attendance = Attendance.query.filter_by(
+                roster_id=shared_roster.id,
+                work_date=work_date
+            ).first()
+
+            if not attendance:
+                attendance = Attendance(
+                    roster_id=shared_roster.id,
+                    project_id=shared_roster.project_id,
+                    work_date=work_date,
+                    status=(
+                        source_attendance.status
+                        if source_attendance else "PRESENT"
+                    ),
+                    leave_type=(
+                        source_attendance.leave_type
+                        if source_attendance else None
+                    ),
+                    time_left=(
+                        source_attendance.time_left
+                        if source_attendance else None
+                    ),
+                    updated_by=current_user().id
+                )
+
+                db.session.add(attendance)
+                db.session.flush()
+
+            db.session.add(
+                CutTime(
+                    attendance_id=attendance.id,
+                    time_out=out_s,
+                    time_in=in_s,
+                    duration_minutes=mins,
+                    created_by=current_user().id
+                )
+            )
+
+        audit(
+            "CUT_TIME_ADD",
+            f"{roster.qc_name} | {work_date} | "
+            f"{out_s}-{in_s} | {mins} minutes | "
+            f"Shared across assigned projects"
         )
 
-        db.session.add(a)
+        db.session.commit()
 
-        # Generate attendance ID before creating CutTime.
-        db.session.flush()
-
-    # Save cut-time session.
-    db.session.add(
-        CutTime(
-            attendance_id=a.id,
-            time_out=out_s,
-            time_in=in_s,
-            duration_minutes=mins,
-            created_by=current_user().id
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Failed to save shared cut-time.")
+        flash(
+            "Unable to save cut-time. No project records were changed.",
+            "error"
         )
+        return dashboard_redirect(work_date)
+
+    flash(
+        "Cut-time session added across assigned projects.",
+        "success"
     )
-
-    audit(
-        "CUT_TIME_ADD",
-        f"{roster.qc_name} | {work_date} | "
-        f"{out_s}-{in_s} | {mins} minutes"
-    )
-
-    db.session.commit()
-
-    flash("Cut-time session added.", "success")
 
     return dashboard_redirect(work_date)
+
+
+
+
 
 
 
@@ -1987,9 +2246,13 @@ def users():
                 f"Projects: {project_names}"
             )
 
-            db.session.commit()
-
-            flash("User created successfully.", "success")
+            try:
+                db.session.commit()
+                flash("User created successfully.", "success")
+            except Exception:
+                db.session.rollback()
+                app.logger.exception("Failed to create user.")
+                flash("Unable to create user. Please try again.", "error")
 
         return redirect(url_for("users"))
 
@@ -2098,6 +2361,7 @@ def absent_list():
     )
 
 
+
 # =========================================================
 # ADMIN - EDIT USER
 # =========================================================
@@ -2193,8 +2457,19 @@ def edit_user(user_id):
                             url_for("edit_user", user_id=user.id)
                         )
 
+                # Capture old project assignments.
+                # Include the legacy single-project column.
+                old_assigned_ids = {
+                    p.id for p in user.assigned_projects
+                }
+
+                if user.assigned_project_id:
+                    old_assigned_ids.add(user.assigned_project_id)
+
                 old_project_names = ", ".join(
-                    p.name for p in user.assigned_projects
+                    p.name
+                    for p in projects
+                    if p.id in old_assigned_ids
                 ) or "None"
 
                 old_details = (
@@ -2206,10 +2481,10 @@ def edit_user(user_id):
                 user.username = username
                 user.role = role
 
-                # Save all assigned projects
+                # Save all assigned projects.
                 user.assigned_projects = selected_projects
 
-                # Preserve legacy single-project column
+                # Preserve legacy single-project column.
                 user.assigned_project_id = (
                     selected_projects[0].id
                     if role == "QC" and selected_projects
@@ -2238,17 +2513,24 @@ def edit_user(user_id):
                     f"Password changed: {'Yes' if password else 'No'}"
                 )
 
-                db.session.commit()
+                try:
+                    db.session.commit()
+                    flash("User updated successfully.", "success")
+                    return redirect(url_for("users"))
 
-                flash("User updated successfully.", "success")
-                return redirect(url_for("users"))
+                except Exception:
+                    db.session.rollback()
+                    app.logger.exception("Failed to update user.")
+                    flash(
+                        "Unable to update user. Please try again.",
+                        "error"
+                    )
 
     return render_template(
         "user_edit.html",
         user=user,
         projects=projects
     )
-
 
 
 # =========================================================
@@ -2310,8 +2592,7 @@ def delete_user(user_id):
             synchronize_session=False
         )
 
-        # Preserve Audit history and original actor information
-        # in the details before removing the User reference.
+        # Preserve Audit history and original actor information.
         user_audit_logs = Audit.query.filter_by(
             actor_id=user.id
         ).all()
@@ -2335,8 +2616,9 @@ def delete_user(user_id):
 
         # Permanently delete the account.
         db.session.delete(user)
+
         db.session.commit()
-        
+
         flash(
             f"Account {username} has been permanently deleted. "
             "Historical records were retained.",
@@ -2354,6 +2636,7 @@ def delete_user(user_id):
         )
 
     return redirect(url_for("users"))
+
 
 
 # =========================================================
@@ -2932,6 +3215,4 @@ def create_admin():
 # =========================================================
 
 if __name__ == "__main__":
-    initialize_database()
-
     app.run(debug=os.environ.get("FLASK_DEBUG") == "1")
