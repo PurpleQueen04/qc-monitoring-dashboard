@@ -50,6 +50,25 @@ db = SQLAlchemy(app)
 def now_ph():
     return datetime.now(PH_TZ)
 
+# =========================================================
+# USER - MULTIPLE PROJECT ASSIGNMENTS
+# =========================================================
+
+user_projects = db.Table(
+    "user_projects",
+    db.Column(
+        "user_id",
+        db.Integer,
+        db.ForeignKey("user.id", ondelete="CASCADE"),
+        primary_key=True
+    ),
+    db.Column(
+        "project_id",
+        db.Integer,
+        db.ForeignKey("project.id", ondelete="CASCADE"),
+        primary_key=True
+    )
+)
 
 # =========================================================
 # DATABASE MODELS
@@ -61,10 +80,20 @@ class User(db.Model):
     username = db.Column(db.String(80), unique=True, nullable=False)
     password_hash = db.Column(db.String(255), nullable=False)
     role = db.Column(db.String(10), nullable=False, default="QC")
+
+    # Keep this for existing records and backward compatibility
     assigned_project_id = db.Column(
         db.Integer,
         db.ForeignKey("project.id")
     )
+
+    # Allow one QC account to have multiple assigned projects
+    assigned_projects = db.relationship(
+        "Project",
+        secondary=user_projects,
+        backref=db.backref("assigned_users", lazy="select")
+    )
+
     active = db.Column(db.Boolean, default=True, nullable=False)
 
 
@@ -267,11 +296,7 @@ def allowed_project_ids():
     if u.role == "ADMIN":
         return [p.id for p in Project.query.all()]
 
-    return (
-        [u.assigned_project_id]
-        if u.assigned_project_id
-        else []
-    )
+    return sorted({p.id for p in u.assigned_projects})
 
 
 def project_or_404(project_id):
@@ -550,51 +575,72 @@ def logout():
 def dashboard():
     u = current_user()
 
+    # -----------------------------------------
+    # GET PROJECTS ALLOWED FOR THIS USER
+    # -----------------------------------------
     if u.role == "ADMIN":
         projects = Project.query.order_by(Project.name).all()
         allowed_ids = [p.id for p in projects]
-
-        # New multi-select parameter.
-        requested_ids = request.args.getlist("project_ids")
-        
-        # Backward compatibility with existing project_id links/forms.
-        if not requested_ids:
-            old_selected = request.args.get("project_id", "").strip()
-
-            if old_selected == "all":
-                requested_ids = [str(pid) for pid in allowed_ids]
-            elif old_selected:
-                requested_ids = [old_selected]
-            else:
-                # Default: select all projects.
-                requested_ids = [
-                    str(pid) for pid in allowed_ids
-                ]
-    
-
-        try:
-            requested_ids = list(dict.fromkeys(
-                int(pid) for pid in requested_ids
-            ))
-        except (ValueError, TypeError):
-            abort(400)
-
-        if any(pid not in allowed_ids for pid in requested_ids):
-            abort(403)
-
-        selected_project_ids = requested_ids
-
     else:
-        assigned_project = (
-            db.session.get(Project, u.assigned_project_id)
-            if u.assigned_project_id else None
+        allowed_ids = allowed_project_ids()
+
+        projects = (
+            Project.query
+            .filter(Project.id.in_(allowed_ids))
+            .order_by(Project.name)
+            .all()
         )
 
-        projects = [assigned_project] if assigned_project else []
-        selected_project_ids = (
-            [assigned_project.id] if assigned_project else []
-        )
+    # QC must have at least one assigned project.
+    if u.role != "ADMIN" and not allowed_ids:
+        abort(403, description="No assigned projects.")
 
+    # -----------------------------------------
+    # READ SELECTED PROJECTS
+    # -----------------------------------------
+    requested_ids = [
+        pid.strip()
+        for pid in request.args.getlist("project_ids")
+        if pid.strip()
+    ]
+
+    # Backward compatibility with old project_id links.
+    if not requested_ids:
+        old_selected = request.args.get(
+            "project_id", ""
+        ).strip()
+
+        if old_selected == "all":
+            requested_ids = [str(pid) for pid in allowed_ids]
+
+        elif old_selected:
+            requested_ids = [old_selected]
+
+        else:
+            # Default: all projects assigned/available.
+            requested_ids = [str(pid) for pid in allowed_ids]
+
+    try:
+        requested_ids = list(dict.fromkeys(
+            int(pid) for pid in requested_ids
+        ))
+    except (ValueError, TypeError):
+        abort(400)
+
+    # -----------------------------------------
+    # SECURITY VALIDATION
+    # -----------------------------------------
+    if any(pid not in allowed_ids for pid in requested_ids):
+        abort(403)
+
+    if u.role != "ADMIN" and not requested_ids:
+        abort(400, description="No projects selected.")
+
+    selected_project_ids = requested_ids
+
+    # -----------------------------------------
+    # WORK DATE
+    # -----------------------------------------
     work_date = request.args.get(
         "date",
         now_ph().date().isoformat()
@@ -605,25 +651,34 @@ def dashboard():
     except (ValueError, TypeError):
         day = now_ph().date()
 
+    # -----------------------------------------
     # PROJECT NAME MAPPING
+    # -----------------------------------------
     project_names = {
         p.id: p.name
         for p in projects
-        if p is not None
     }
 
+    # -----------------------------------------
+    # LOAD DASHBOARD DATA
+    # -----------------------------------------
     if selected_project_ids:
         roster = (
-            Roster.query.filter(
+            Roster.query
+            .filter(
                 Roster.project_id.in_(selected_project_ids),
                 Roster.active.is_(True)
             )
-            .order_by(Roster.project_id, Roster.qc_name)
+            .order_by(
+                Roster.project_id,
+                Roster.qc_name
+            )
             .all()
         )
 
         perf = (
-            Performance.query.filter(
+            Performance.query
+            .filter(
                 Performance.project_id.in_(selected_project_ids),
                 Performance.work_date == day
             )
@@ -635,10 +690,12 @@ def dashboard():
         )
 
         ats = (
-            Attendance.query.filter(
+            Attendance.query
+            .filter(
                 Attendance.project_id.in_(selected_project_ids),
                 Attendance.work_date == day
-            ).all()
+            )
+            .all()
         )
 
     else:
@@ -646,6 +703,9 @@ def dashboard():
         perf = []
         ats = []
 
+    # -----------------------------------------
+    # SUMMARY
+    # -----------------------------------------
     present = sum(
         1 for a in ats
         if a.status in ("PRESENT", "UNDERTIME")
@@ -665,12 +725,18 @@ def dashboard():
         if x.manhours and x.manhours > 0
     ]
 
-    avg_speed = sum(speeds) / len(speeds) if speeds else None
+    avg_speed = (
+        sum(speeds) / len(speeds)
+        if speeds else None
+    )
 
     attendance_by_roster = {
         a.roster_id: a for a in ats
     }
 
+    # -----------------------------------------
+    # RENDER DASHBOARD
+    # -----------------------------------------
     return render_template(
         "dashboard.html",
         projects=projects,
@@ -688,7 +754,6 @@ def dashboard():
         workload=workload,
         avg_speed=avg_speed
     )
-
 
 
 
@@ -1736,6 +1801,7 @@ def edit_project(project_id):
     )
 
 
+
 # =========================================================
 # ADMIN - DELETE PROJECT
 # =========================================================
@@ -1750,9 +1816,14 @@ def delete_project(project_id):
         abort(404)
 
     try:
-        # Check if project has connected records or assigned users.
+        # Check legacy project assignments.
         has_users = User.query.filter_by(
             assigned_project_id=project.id
+        ).first()
+
+        # Check new multiple-project assignments.
+        has_assigned_users = User.query.filter(
+            User.assigned_projects.any(Project.id == project.id)
         ).first()
 
         has_roster = Roster.query.filter_by(
@@ -1773,6 +1844,7 @@ def delete_project(project_id):
 
         if any((
             has_users,
+            has_assigned_users,
             has_roster,
             has_performance,
             has_attendance,
@@ -1813,6 +1885,7 @@ def delete_project(project_id):
 
     return redirect(url_for("projects_admin"))
 
+
 # =========================================================
 # ADMIN - USER MANAGEMENT
 # =========================================================
@@ -1827,34 +1900,84 @@ def users():
         name = request.form.get("full_name", "").strip()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        role = request.form.get("role", "QC").strip()
-        project_id = request.form.get("project_id", type=int)
+        role = request.form.get("role", "QC").strip().upper()
+
+        # Get multiple selected project IDs
+        raw_project_ids = request.form.getlist("project_ids")
+        selected_project_ids = []
+
+        invalid_project_id = False
+
+        if role == "QC":
+            try:
+                selected_project_ids = list(dict.fromkeys(
+                    int(pid) for pid in raw_project_ids
+                ))
+            except (ValueError, TypeError):
+                invalid_project_id = True
 
         if not name or not username:
             flash("Name and username are required.", "error")
+
         elif len(password) < 6:
             flash("Password must be at least 6 characters.", "error")
+
         elif role not in ("ADMIN", "QC"):
             flash("Invalid user role.", "error")
+
         elif User.query.filter_by(username=username).first():
             flash("Username already exists.", "error")
-        elif role == "QC" and not db.session.get(Project, project_id):
-            flash("QC user must have a valid assigned project.", "error")
+
+        elif role == "QC" and (
+            invalid_project_id or not selected_project_ids
+        ):
+            flash("QC user must have at least one valid assigned project.", "error")
+
         else:
+            selected_projects = []
+
+            if role == "QC":
+                selected_projects = Project.query.filter(
+                    Project.id.in_(selected_project_ids)
+                ).all()
+
+                if len(selected_projects) != len(selected_project_ids):
+                    flash("One or more selected projects are invalid.", "error")
+                    return redirect(url_for("users"))
+
             new_user = User(
                 full_name=name,
                 username=username,
                 password_hash=generate_password_hash(password),
                 role=role,
-                assigned_project_id=project_id if role == "QC" else None
+
+                # Keep the first project in the legacy column
+                assigned_project_id=(
+                    selected_projects[0].id
+                    if role == "QC" and selected_projects
+                    else None
+                ),
+
+                # Save all assigned projects
+                assigned_projects=selected_projects
             )
+
             db.session.add(new_user)
+
+            project_names = (
+                ", ".join(p.name for p in selected_projects)
+                if selected_projects
+                else "None"
+            )
+
             audit(
                 "USER_CREATE",
                 f"Created user: {username} | {role} | "
-                f"Project: {project_id if role == 'QC' else 'None'}"
+                f"Projects: {project_names}"
             )
+
             db.session.commit()
+
             flash("User created successfully.", "success")
 
         return redirect(url_for("users"))
@@ -1983,16 +2106,31 @@ def edit_user(user_id):
         name = request.form.get("full_name", "").strip()
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
-        role = request.form.get("role", "").strip()
-        project_id = request.form.get("project_id", type=int)
+        role = request.form.get("role", "").strip().upper()
         active = request.form.get("active") == "1"
+
+        # Get multiple selected project IDs
+        raw_project_ids = request.form.getlist("project_ids")
+        selected_project_ids = []
+        invalid_project_id = False
+
+        if role == "QC":
+            try:
+                selected_project_ids = list(dict.fromkeys(
+                    int(pid) for pid in raw_project_ids
+                ))
+            except (ValueError, TypeError):
+                invalid_project_id = True
 
         if not name or not username:
             flash("Name and username are required.", "error")
+
         elif role not in ("ADMIN", "QC"):
             flash("Invalid user role.", "error")
+
         elif password and len(password) < 6:
             flash("New password must be at least 6 characters.", "error")
+
         else:
             duplicate = User.query.filter(
                 db.func.lower(User.username) == username.lower(),
@@ -2001,48 +2139,104 @@ def edit_user(user_id):
 
             if duplicate:
                 flash("Username already exists.", "error")
-            elif role == "QC" and not db.session.get(Project, project_id):
-                flash("QC user must have a valid assigned project.", "error")
+
+            elif role == "QC" and (
+                invalid_project_id or not selected_project_ids
+            ):
+                flash(
+                    "QC user must have at least one valid assigned project.",
+                    "error"
+                )
+
             elif user.id == current_user().id and not active:
                 flash("You cannot deactivate your own account.", "error")
+
             elif (
                 user.role == "ADMIN"
                 and user.active
                 and (role != "ADMIN" or not active)
-                and User.query.filter_by(role="ADMIN", active=True).count() <= 1
+                and User.query.filter_by(
+                    role="ADMIN",
+                    active=True
+                ).count() <= 1
             ):
-                flash("You cannot deactivate or demote the last active Admin.", "error")
+                flash(
+                    "You cannot deactivate or demote the last active Admin.",
+                    "error"
+                )
+
             else:
+                selected_projects = []
+
+                if role == "QC":
+                    selected_projects = Project.query.filter(
+                        Project.id.in_(selected_project_ids)
+                    ).all()
+
+                    if len(selected_projects) != len(selected_project_ids):
+                        flash(
+                            "One or more selected projects are invalid.",
+                            "error"
+                        )
+                        return redirect(
+                            url_for("edit_user", user_id=user.id)
+                        )
+
+                old_project_names = ", ".join(
+                    p.name for p in user.assigned_projects
+                ) or "None"
+
                 old_details = (
                     f"{user.full_name} | {user.username} | {user.role} | "
-                    f"Project: {user.assigned_project_id} | Active: {user.active}"
+                    f"Projects: {old_project_names} | Active: {user.active}"
                 )
 
                 user.full_name = name
                 user.username = username
                 user.role = role
-                user.assigned_project_id = project_id if role == "QC" else None
+
+                # Save all assigned projects
+                user.assigned_projects = selected_projects
+
+                # Preserve legacy single-project column
+                user.assigned_project_id = (
+                    selected_projects[0].id
+                    if role == "QC" and selected_projects
+                    else None
+                )
+
                 user.active = active
 
                 if password:
                     user.password_hash = generate_password_hash(password)
 
+                new_project_names = ", ".join(
+                    p.name for p in selected_projects
+                ) or "None"
+
                 new_details = (
                     f"{user.full_name} | {user.username} | {user.role} | "
-                    f"Project: {user.assigned_project_id} | Active: {user.active}"
+                    f"Projects: {new_project_names} | Active: {user.active}"
                 )
 
                 audit(
                     "USER_UPDATE",
-                    f"Updated user ID {user.id} | Old: {old_details} | "
+                    f"Updated user ID {user.id} | "
+                    f"Old: {old_details} | "
                     f"New: {new_details} | "
                     f"Password changed: {'Yes' if password else 'No'}"
                 )
+
                 db.session.commit()
+
                 flash("User updated successfully.", "success")
                 return redirect(url_for("users"))
 
-    return render_template("user_edit.html", user=user, projects=projects)
+    return render_template(
+        "user_edit.html",
+        user=user,
+        projects=projects
+    )
 
 
 
@@ -2125,10 +2319,13 @@ def delete_user(user_id):
             f"{full_name} | Role: {user_role}"
         )
 
+        # Remove project assignments from the association table.
+        user.assigned_projects.clear()
+
         # Permanently delete the account.
         db.session.delete(user)
         db.session.commit()
-
+        
         flash(
             f"Account {username} has been permanently deleted. "
             "Historical records were retained.",
@@ -2330,39 +2527,59 @@ def delete_roster_qc():
 @login_required
 def ot_records():
     u = current_user()
+    allowed_ids = allowed_project_ids()
+
+    if not allowed_ids:
+        abort(403)
+
+    # Projects available to this account
+    projects = Project.query.filter(
+        Project.id.in_(allowed_ids)
+    ).order_by(Project.name).all()
 
     if request.method == "POST":
         qc_name = request.form.get("qc_name", "").strip()
         ot_date_value = request.form.get("ot_date", "").strip()
         reason = request.form.get("reason", "").strip()
+        project_id = request.form.get("project_id", type=int)
 
-        try:
-            ot_date = date.fromisoformat(ot_date_value)
-            ot_hours = float(request.form.get("ot_hours", ""))
-        except (ValueError, TypeError):
-            flash("Enter a valid OT date and OT hours.", "error")
-            return redirect(url_for("ot_records"))
-
-        if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
-            flash("OT hours must be greater than 0 and not more than 24.", "error")
-            return redirect(url_for("ot_records"))
-
-        if not qc_name or not reason:
-            flash("QC Name and Reason for OT are required.", "error")
-            return redirect(url_for("ot_records"))
-
-        if u.role == "QC":
-            project_id = u.assigned_project_id
-            if not project_id:
-                abort(403)
-        else:
-            project_id = request.form.get("project_id", type=int)
+        # Validate selected project
+        if not project_id or project_id not in allowed_ids:
+            abort(403)
 
         project = db.session.get(Project, project_id)
 
         if not project:
             abort(403)
 
+        try:
+            ot_date = date.fromisoformat(ot_date_value)
+            ot_hours = float(request.form.get("ot_hours", ""))
+        except (ValueError, TypeError):
+            flash("Enter a valid OT date and OT hours.", "error")
+            return redirect(url_for(
+                "ot_records",
+                project_id=project_id
+            ))
+
+        if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
+            flash(
+                "OT hours must be greater than 0 and not more than 24.",
+                "error"
+            )
+            return redirect(url_for(
+                "ot_records",
+                project_id=project_id
+            ))
+
+        if not qc_name or not reason:
+            flash("QC Name and Reason for OT are required.", "error")
+            return redirect(url_for(
+                "ot_records",
+                project_id=project_id
+            ))
+
+        # Validate QC roster under the selected project
         roster_query = Roster.query.filter_by(
             project_id=project_id,
             qc_name=qc_name
@@ -2382,50 +2599,92 @@ def ot_records():
             reason=reason,
             submitted_by=u.id
         )
+
         db.session.add(record)
 
         audit(
             "OT_CREATE",
             f"{qc_name} | {ot_date} | {ot_hours} hours | {project.name}"
         )
+
         db.session.commit()
 
         flash("OT record submitted successfully.", "success")
-        return redirect(url_for("ot_records"))
+
+        return redirect(url_for(
+            "ot_records",
+            project_id=project_id
+        ))
+
+    # =====================================================
+    # GET - DISPLAY OT RECORDS
+    # =====================================================
 
     query = OTRecord.query
 
+    selected_project = request.args.get("project_id", type=int)
+
     if u.role == "QC":
-        if not u.assigned_project_id:
+
+        # Default to the first assigned project
+        if selected_project is None:
+            selected_project = allowed_ids[0]
+
+        # QC cannot open an unassigned project
+        if selected_project not in allowed_ids:
             abort(403)
 
-        selected_project = u.assigned_project_id
         project = db.session.get(Project, selected_project)
-        projects = [project] if project else []
 
         if not project:
             abort(403)
 
-        query = query.filter_by(project_id=selected_project)
+        query = query.filter_by(
+            project_id=selected_project
+        )
 
         roster = Roster.query.filter_by(
             project_id=selected_project,
             active=True
         ).order_by(Roster.qc_name).all()
 
+        # Restrict roster data to assigned projects
+        all_rosters = Roster.query.filter(
+            Roster.project_id.in_(allowed_ids),
+            Roster.active.is_(True)
+        ).order_by(Roster.qc_name).all()
+
     else:
+        # Admin can access all projects
         projects = Project.query.order_by(Project.name).all()
-        selected_project = request.args.get("project_id", type=int)
+
         roster_query = Roster.query
 
         if selected_project:
-            if not db.session.get(Project, selected_project):
+            project = db.session.get(Project, selected_project)
+
+            if not project:
                 abort(404)
 
-            query = query.filter_by(project_id=selected_project)
-            roster_query = roster_query.filter_by(project_id=selected_project)
+            query = query.filter_by(
+                project_id=selected_project
+            )
 
-        roster = roster_query.order_by(Roster.qc_name).all()
+            roster_query = roster_query.filter_by(
+                project_id=selected_project
+            )
+
+        roster = roster_query.order_by(
+            Roster.qc_name
+        ).all()
+
+        all_rosters = Roster.query.order_by(
+            Roster.qc_name
+        ).all()
+
+    # =====================================================
+    # FILTERS
+    # =====================================================
 
     selected_qc = request.args.get("qc_name", "").strip()
     selected_date = request.args.get("ot_date", "").strip()
@@ -2437,9 +2696,14 @@ def ot_records():
         try:
             filter_date = date.fromisoformat(selected_date)
             query = query.filter_by(ot_date=filter_date)
+
         except ValueError:
             flash("Invalid date filter.", "error")
             selected_date = ""
+
+    # =====================================================
+    # RESULTS
+    # =====================================================
 
     records = query.order_by(
         OTRecord.ot_date.desc(),
@@ -2448,8 +2712,6 @@ def ot_records():
 
     total_hours = sum(record.ot_hours for record in records)
     qc_count = len({record.qc_name for record in records})
-
-    all_rosters = Roster.query.order_by(Roster.qc_name).all()
 
     return render_template(
         "ot.html",
