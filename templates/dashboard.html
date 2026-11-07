@@ -1,4 +1,4 @@
-
+```html
 {% extends "base.html" %}
 
 {% block body %}
@@ -15,61 +15,50 @@
         <label>
             Project
 
-            {% if current_user.role == 'QC' %}
-                <select disabled>
+            <details class="project-dropdown">
+                <summary>
+                    <span id="project-selection-label">
+                        {% if selected_project_ids|length == projects|length %}
+                            All Projects
+                        {% elif selected_project_ids|length == 1 %}
+                            {% for p in projects %}
+                                {% if p.id == selected_project_ids[0] %}
+                                    {{ p.name }}
+                                {% endif %}
+                            {% endfor %}
+                        {% elif selected_project_ids|length > 1 %}
+                            {{ selected_project_ids|length }} Projects Selected
+                        {% else %}
+                            All Projects
+                        {% endif %}
+                    </span>
+                </summary>
+
+                <div class="project-dropdown-menu">
+                    <label class="project-option select-all-option">
+                        <input
+                            type="checkbox"
+                            id="select-all-projects"
+                        >
+                        <b>Select All Projects</b>
+                    </label>
+
+                    <hr>
+
                     {% for p in projects %}
-                    <option value="{{ p.id }}" selected>
+                    <label class="project-option">
+                        <input
+                            type="checkbox"
+                            name="project_ids"
+                            value="{{ p.id }}"
+                            class="project-checkbox"
+                            {% if p.id in selected_project_ids %}checked{% endif %}
+                        >
                         {{ p.name }}
-                    </option>
+                    </label>
                     {% endfor %}
-                </select>
-
-            {% else %}
-                <details class="project-dropdown">
-                    <summary>
-                        <span id="project-selection-label">
-                            {% if selected_project_ids|length == projects|length %}
-                                All Projects
-                            {% elif selected_project_ids|length == 1 %}
-                                {% for p in projects %}
-                                    {% if p.id == selected_project_ids[0] %}
-                                        {{ p.name }}
-                                    {% endif %}
-                                {% endfor %}
-                            {% elif selected_project_ids|length > 1 %}
-                                {{ selected_project_ids|length }} Projects Selected
-                            {% else %}
-                                All Projects
-                            {% endif %}
-                        </span>
-                    </summary>
-
-                    <div class="project-dropdown-menu">
-                        <label class="project-option select-all-option">
-                            <input
-                                type="checkbox"
-                                id="select-all-projects"
-                            >
-                            <b>Select All Projects</b>
-                        </label>
-
-                        <hr>
-
-                        {% for p in projects %}
-                        <label class="project-option">
-                            <input
-                                type="checkbox"
-                                name="project_ids"
-                                value="{{ p.id }}"
-                                class="project-checkbox"
-                                {% if p.id in selected_project_ids %}checked{% endif %}
-                            >
-                            {{ p.name }}
-                        </label>
-                        {% endfor %}
-                    </div>
-                </details>
-            {% endif %}
+                </div>
+            </details>
         </label>
 
         <label>
@@ -83,6 +72,7 @@
         </label>
 
         <button type="submit" class="small">Apply</button>
+
     </form>
 </div>
 
@@ -327,7 +317,6 @@
                     value="{{ day.isoformat() }}"
                 >
 
-                <!-- PRESERVE SELECTED PROJECTS -->
                 {% for project_id in selected_project_ids %}
                 <input
                     type="hidden"
@@ -405,7 +394,6 @@
                     value="{{ day.isoformat() }}"
                 >
 
-                <!-- PRESERVE SELECTED PROJECTS -->
                 {% for project_id in selected_project_ids %}
                 <input
                     type="hidden"
