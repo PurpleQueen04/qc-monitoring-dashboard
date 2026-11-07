@@ -273,8 +273,8 @@
     </div>
 
     <div class="roster">
-        {% for person in roster %}
-        {% set a = attendance_by_roster.get(person.id) %}
+        {% for person in roster_groups %}
+        {% set a = person.attendance %}
 
         <article class="person card">
 
@@ -282,9 +282,9 @@
                 <div>
                     <b>{{ person.qc_name }}</b>
 
-                    {% if selected_project_ids|length > 1 %}
+                    {% if person.project_label %}
                     <small>
-                        {{ project_names.get(person.project_id, 'Unknown Project') }}
+                        Projects: {{ person.project_label }}
                     </small>
                     {% endif %}
 
@@ -308,7 +308,7 @@
             <!-- UPDATE ATTENDANCE -->
             <form
                 method="post"
-                action="{{ url_for('update_attendance', roster_id=person.id) }}"
+                action="{{ url_for('update_attendance', roster_id=person.roster_id) }}"
                 class="inline attendance-form"
             >
                 <input
@@ -385,7 +385,7 @@
             <!-- CUT-TIME -->
             <form
                 method="post"
-                action="{{ url_for('add_cut_time', roster_id=person.id) }}"
+                action="{{ url_for('add_cut_time', roster_id=person.roster_id) }}"
                 class="inline cut"
             >
                 <input
