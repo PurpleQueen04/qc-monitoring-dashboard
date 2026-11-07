@@ -23,20 +23,28 @@
         </label>
 
         <label>Role
-            <select name="role">
-                <option>QC</option>
-                <option>ADMIN</option>
+            <select name="role" id="create-role">
+                <option value="QC">QC</option>
+                <option value="ADMIN">ADMIN</option>
             </select>
         </label>
 
-        <label>Assigned Project
-            <select name="project_id">
-                <option value="">Choose project</option>
+        <div class="project-assignment" id="create-project-group">
+            <label>Assigned Projects / Teams</label>
+
+            <div class="project-checkbox-list">
                 {% for p in projects %}
-                <option value="{{ p.id }}">{{ p.name }}</option>
+                <label class="project-option">
+                    <input type="checkbox"
+                           name="project_ids"
+                           value="{{ p.id }}">
+                    <span>{{ p.name }}</span>
+                </label>
                 {% endfor %}
-            </select>
-        </label>
+            </div>
+
+            <small>Select all projects assigned to this QC.</small>
+        </div>
 
         <button type="submit">Create account</button>
     </form>
@@ -52,7 +60,7 @@
                     <th>NAME</th>
                     <th>USER</th>
                     <th>ROLE</th>
-                    <th>ASSIGNED PROJECT</th>
+                    <th>ASSIGNED PROJECTS</th>
                     <th>Actions</th>
                 </tr>
             </thead>
@@ -60,24 +68,23 @@
             <tbody>
                 {% for u in users %}
                 <tr>
-                    <!-- NAME: Title Case -->
                     <td>{{ u.full_name|title }}</td>
-
-                    <!-- USER: CAPSLOCK -->
                     <td>{{ u.username|upper }}</td>
-
-                    <!-- ROLE: CAPSLOCK -->
                     <td>{{ u.role|upper }}</td>
 
-                    <!-- ASSIGNED PROJECT: CAPSLOCK -->
                     <td>
-                        {% set ns = namespace(project_name="—") %}
-                        {% for p in projects %}
-                            {% if p.id == u.assigned_project_id %}
-                                {% set ns.project_name = p.name %}
+                        {% if u.role == "ADMIN" %}
+                            —
+                        {% else %}
+                            {% set assigned = u.assigned_projects|list %}
+                            {% if assigned %}
+                                {% for p in assigned %}
+                                    {{ p.name|upper }}{% if not loop.last %}, {% endif %}
+                                {% endfor %}
+                            {% else %}
+                                —
                             {% endif %}
-                        {% endfor %}
-                        {{ ns.project_name|upper }}
+                        {% endif %}
                     </td>
 
                     <td style="white-space:nowrap;">
@@ -129,6 +136,44 @@
     background: #fee2e2;
     color: #b91c1c;
 }
+
+.project-assignment {
+    grid-column: 1 / -1;
+}
+
+.project-assignment > label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.project-checkbox-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.project-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px;
+    cursor: pointer;
+}
+
+.project-option input {
+    width: auto;
+    margin: 0;
+}
+
+.project-assignment small {
+    display: block;
+    margin-top: 7px;
+    color: var(--muted);
+}
 </style>
 
 <script>
@@ -140,6 +185,19 @@ function confirmDeleteAccount(form) {
         "records will be retained."
     );
 }
+
+document.addEventListener("DOMContentLoaded", function () {
+    const role = document.getElementById("create-role");
+    const projectGroup = document.getElementById("create-project-group");
+
+    function updateProjectVisibility() {
+        projectGroup.style.display =
+            role.value === "QC" ? "block" : "none";
+    }
+
+    role.addEventListener("change", updateProjectVisibility);
+    updateProjectVisibility();
+});
 </script>
 
 {% endblock %}
