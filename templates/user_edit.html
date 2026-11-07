@@ -1,4 +1,4 @@
- 
+
 {% extends "base.html" %}
 
 {% block body %}
@@ -7,7 +7,7 @@
     <div>
         <p class="eyebrow">USER MANAGEMENT</p>
         <h1>Edit User Account</h1>
-        <p>Update user information, role, project assignment, and account status.</p>
+        <p>Update user information, role, project assignments, and account status.</p>
     </div>
     <a href="{{ url_for('users') }}" class="btn btn-secondary">← Back to Users</a>
 </div>
@@ -18,35 +18,21 @@
 
         <div class="form-group">
             <label for="full_name">Full Name</label>
-            <input
-                type="text"
-                id="full_name"
-                name="full_name"
-                value="{{ user.full_name }}"
-                required
-            >
+            <input type="text" id="full_name" name="full_name"
+                   value="{{ user.full_name }}" required>
         </div>
 
         <div class="form-group">
             <label for="username">Username</label>
-            <input
-                type="text"
-                id="username"
-                name="username"
-                value="{{ user.username }}"
-                required
-            >
+            <input type="text" id="username" name="username"
+                   value="{{ user.username }}" required>
         </div>
 
         <div class="form-group">
             <label for="password">New Password</label>
-            <input
-                type="password"
-                id="password"
-                name="password"
-                minlength="6"
-                placeholder="Leave blank to keep current password"
-            >
+            <input type="password" id="password" name="password"
+                   minlength="6"
+                   placeholder="Leave blank to keep current password">
             <small>Leave this blank if you do not want to change the password.</small>
         </div>
 
@@ -63,19 +49,21 @@
         </div>
 
         <div class="form-group" id="project-group">
-            <label for="project_id">Assigned Project / Team</label>
-            <select id="project_id" name="project_id">
-                <option value="">Select Project</option>
+            <label>Assigned Projects / Teams</label>
 
+            <div class="project-checkbox-list">
                 {% for project in projects %}
-                <option
-                    value="{{ project.id }}"
-                    {% if user.assigned_project_id == project.id %}selected{% endif %}
-                >
-                    {{ project.name }}
-                </option>
+                <label class="project-option">
+                    <input type="checkbox"
+                           name="project_ids"
+                           value="{{ project.id }}"
+                           {% if project in user.assigned_projects %}checked{% endif %}>
+                    <span>{{ project.name }}</span>
+                </label>
                 {% endfor %}
-            </select>
+            </div>
+
+            <small>Select all projects assigned to this QC.</small>
         </div>
 
         <div class="form-group">
@@ -147,6 +135,28 @@ select option {
     color: inherit;
 }
 
+.project-checkbox-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 8px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.project-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px;
+    cursor: pointer;
+}
+
+.project-option input {
+    width: auto;
+    margin: 0;
+}
+
 .user-info {
     padding: 14px;
     margin-top: 20px;
@@ -187,17 +197,13 @@ select option {
 document.addEventListener("DOMContentLoaded", function () {
     const roleSelect = document.getElementById("role");
     const projectGroup = document.getElementById("project-group");
-    const projectSelect = document.getElementById("project_id");
 
     function updateProjectVisibility() {
-        const isQC = roleSelect.value === "QC";
-
-        projectGroup.style.display = isQC ? "block" : "none";
-        projectSelect.required = isQC;
+        projectGroup.style.display =
+            roleSelect.value === "QC" ? "block" : "none";
     }
 
     roleSelect.addEventListener("change", updateProjectVisibility);
-
     updateProjectVisibility();
 });
 </script>
