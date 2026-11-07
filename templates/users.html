@@ -18,8 +18,10 @@
         </label>
 
         <label>Temporary password (6+ characters)
-            <input name="password" type="password"
-                minlength="6" required>
+            <input name="password"
+                   type="password"
+                   minlength="6"
+                   required>
         </label>
 
         <label>Role
@@ -76,14 +78,21 @@
                         {% if u.role == "ADMIN" %}
                             —
                         {% else %}
-                            {% set assigned = u.assigned_projects|list %}
-                            {% if assigned %}
-                                {% for p in assigned %}
-                                    {{ p.name|upper }}{% if not loop.last %}, {% endif %}
-                                {% endfor %}
-                            {% else %}
-                                —
+                            {% set assigned_ids = u.assigned_projects | map(attribute='id') | list %}
+
+                            {% if u.assigned_project_id and u.assigned_project_id not in assigned_ids %}
+                                {% set assigned_ids = assigned_ids + [u.assigned_project_id] %}
                             {% endif %}
+
+                            {% set ns = namespace(names=[]) %}
+
+                            {% for p in projects %}
+                                {% if p.id in assigned_ids %}
+                                    {% set ns.names = ns.names + [p.name|upper] %}
+                                {% endif %}
+                            {% endfor %}
+
+                            {{ ns.names | join(', ') if ns.names else '—' }}
                         {% endif %}
                     </td>
 
