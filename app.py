@@ -237,6 +237,17 @@ class Audit(db.Model):
     details = db.Column(db.Text, nullable=False)
     created_at = db.Column(db.DateTime(timezone=True), default=now_ph)
 
+# =========================================================
+# SAFE DATABASE INITIALIZATION FOR RENDER / GUNICORN
+# =========================================================
+with app.app_context():
+    try:
+        db.create_all()
+        app.logger.info("Database tables checked/created.")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Database initialization failed.")
+        raise
 
 # =========================================================
 # HELPER FUNCTIONS
