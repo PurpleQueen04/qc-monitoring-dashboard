@@ -51,13 +51,19 @@
         <div class="form-group" id="project-group">
             <label>Assigned Projects / Teams</label>
 
+            {% set assigned_ids = user.assigned_projects | map(attribute='id') | list %}
+
+            {% if user.assigned_project_id and user.assigned_project_id not in assigned_ids %}
+                {% set assigned_ids = assigned_ids + [user.assigned_project_id] %}
+            {% endif %}
+
             <div class="project-checkbox-list">
                 {% for project in projects %}
                 <label class="project-option">
                     <input type="checkbox"
                            name="project_ids"
                            value="{{ project.id }}"
-                           {% if project in user.assigned_projects %}checked{% endif %}>
+                           {% if project.id in assigned_ids %}checked{% endif %}>
                     <span>{{ project.name }}</span>
                 </label>
                 {% endfor %}
