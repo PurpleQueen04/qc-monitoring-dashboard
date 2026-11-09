@@ -3021,6 +3021,7 @@ def ot_records():
     )
 
 
+
 # =========================================================
 # EDIT OT RECORD
 # =========================================================
@@ -3039,51 +3040,73 @@ def edit_ot(ot_id):
     if not project:
         abort(404)
 
-    # Preserve OT HRS filters when returning to the list.
+    # Preserve OT HRS filters
+    return_params = {
+        "return_project_id": request.values.get(
+            "return_project_id", ""
+        ),
+        "return_qc_name": request.values.get(
+            "return_qc_name", ""
+        ),
+        "return_ot_date": request.values.get(
+            "return_ot_date", ""
+        )
+    }
+
     return_url = url_for(
         "ot_records",
-        project_id=request.values.get("return_project_id", ""),
-        qc_name=request.values.get("return_qc_name", ""),
-        ot_date=request.values.get("return_ot_date", "")
+        project_id=return_params["return_project_id"],
+        qc_name=return_params["return_qc_name"],
+        ot_date=return_params["return_ot_date"]
     )
 
+    def edit_redirect():
+        return redirect(
+            url_for(
+                "edit_ot",
+                ot_id=record.id,
+                **return_params
+            )
+        )
+
     if request.method == "POST":
-        qc_name = request.form.get("qc_name", "").strip()
-        reason = request.form.get("reason", "").strip()
+        qc_name = request.form.get(
+            "qc_name", ""
+        ).strip()
+
+        reason = request.form.get(
+            "reason", ""
+        ).strip()
 
         try:
             ot_date = date.fromisoformat(
                 request.form.get("ot_date", "")
             )
+
             ot_hours = float(
                 request.form.get("ot_hours", "")
             )
+
         except (ValueError, TypeError):
             flash(
                 "Enter a valid OT date and OT hours.",
                 "error"
             )
-            return redirect(
-                url_for("edit_ot", ot_id=record.id)
-            )
+            return edit_redirect()
 
         if not math.isfinite(ot_hours) or not (0 < ot_hours <= 24):
             flash(
                 "OT hours must be greater than 0 and not more than 24.",
                 "error"
             )
-            return redirect(
-                url_for("edit_ot", ot_id=record.id)
-            )
+            return edit_redirect()
 
         if not qc_name or not reason:
             flash(
                 "QC Name and Reason are required.",
                 "error"
             )
-            return redirect(
-                url_for("edit_ot", ot_id=record.id)
-            )
+            return edit_redirect()
 
         if not Roster.query.filter_by(
             project_id=record.project_id,
@@ -3111,13 +3134,20 @@ def edit_ot(ot_id):
 
         try:
             db.session.commit()
+
         except Exception:
             db.session.rollback()
-            app.logger.exception("Failed to update OT record.")
-            flash("Unable to update OT record.", "error")
-            return redirect(
-                url_for("edit_ot", ot_id=record.id)
+
+            app.logger.exception(
+                "Failed to update OT record."
             )
+
+            flash(
+                "Unable to update OT record.",
+                "error"
+            )
+
+            return edit_redirect()
 
         flash(
             "OT record updated successfully.",
@@ -3128,7 +3158,9 @@ def edit_ot(ot_id):
 
     roster = Roster.query.filter_by(
         project_id=record.project_id
-    ).order_by(Roster.qc_name).all()
+    ).order_by(
+        Roster.qc_name
+    ).all()
 
     return render_template(
         "ot_edit.html",
@@ -3155,9 +3187,11 @@ def delete_ot(ot_id):
     return_project_id = request.form.get(
         "return_project_id", ""
     )
+
     return_qc_name = request.form.get(
         "return_qc_name", ""
     )
+
     return_ot_date = request.form.get(
         "return_ot_date", ""
     )
@@ -3167,17 +3201,33 @@ def delete_ot(ot_id):
         f"{record.ot_date} | {record.ot_hours} hours"
     )
 
-    audit("OT_DELETE", details)
+    audit(
+        "OT_DELETE",
+        details
+    )
+
     db.session.delete(record)
 
     try:
         db.session.commit()
+
     except Exception:
         db.session.rollback()
-        app.logger.exception("Failed to delete OT record.")
-        flash("Unable to delete OT record.", "error")
+
+        app.logger.exception(
+            "Failed to delete OT record."
+        )
+
+        flash(
+            "Unable to delete OT record.",
+            "error"
+        )
+
     else:
-        flash("OT record deleted successfully.", "success")
+        flash(
+            "OT record deleted successfully.",
+            "success"
+        )
 
     return redirect(
         url_for(
@@ -3187,6 +3237,7 @@ def delete_ot(ot_id):
             ot_date=return_ot_date
         )
     )
+
 
 
 # =========================================================
