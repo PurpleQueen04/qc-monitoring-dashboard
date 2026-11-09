@@ -261,14 +261,32 @@
                     {% if is_admin %}
                     <td class="action-cell">
 
-                        <a href="{{ url_for('edit_ot', ot_id=r.id) }}"
-                            class="btn-small btn-edit ot-edit-link">
+                        <a href="{{ url_for(
+                            'edit_ot',
+                            ot_id=r.id,
+                            return_project_id=selected_project or '',
+                            return_qc_name=selected_qc or '',
+                            return_ot_date=selected_date or ''
+                        ) }}"
+                           class="btn-small btn-edit ot-edit-link">
                             Edit
                         </a>
 
                         <form method="POST"
                             action="{{ url_for('delete_ot', ot_id=r.id) }}"
                             class="ot-delete-form">
+
+                            <input type="hidden"
+                                name="return_project_id"
+                                value="{{ selected_project or '' }}">
+
+                            <input type="hidden"
+                                name="return_qc_name"
+                                value="{{ selected_qc or '' }}">
+
+                            <input type="hidden"
+                                name="return_ot_date"
+                                value="{{ selected_date or '' }}">
 
                             <button type="submit"
                                 class="btn-small btn-delete">
@@ -533,7 +551,7 @@ document.addEventListener("DOMContentLoaded", function () {
         });
     });
 
-    /* Save position before confirming Delete */
+    /* Save position before submitting Delete */
     document.querySelectorAll(".ot-delete-form").forEach(function (form) {
         form.addEventListener("submit", function (event) {
 
