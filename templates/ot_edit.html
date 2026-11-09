@@ -6,88 +6,71 @@
 <div class="topline">
     <div>
         <p class="eyebrow">OPERATIONS MANAGEMENT</p>
-        <h1>Edit OT Record</h1>
-        <p>Update overtime information.</p>
+        <h1>EDIT OT RECORD</h1>
+        <p class="muted">Update overtime record details</p>
     </div>
-
-    <a href="{{ url_for('ot_records') }}" class="btn-secondary">
-        Back to OT HRS
-    </a>
 </div>
 
-<div class="panel">
-    <div class="panel-header">
-        <h2>OT Record #{{ record.id }}</h2>
-        <p>
-            Project: <strong>{{ project.name }}</strong>
-        </p>
-    </div>
+<div class="form-card">
+
+    <h2>Overtime Information</h2>
 
     <form method="POST"
-        action="{{ url_for('edit_ot', ot_id=record.id) }}">
+          action="{{ url_for('edit_ot', ot_id=record.id) }}">
 
-        <div class="form-grid">
+        <!-- Preserve OT History filters when saving -->
+        <input type="hidden" name="return_project_id"
+               value="{{ request.values.get('return_project_id', '') }}">
 
-            <div>
-                <label>Project</label>
-                <input type="text"
-                    value="{{ project.name }}"
-                    readonly>
-                <small>Project cannot be changed here.</small>
-            </div>
+        <input type="hidden" name="return_qc_name"
+               value="{{ request.values.get('return_qc_name', '') }}">
 
-            <div>
-                <label>QC Name</label>
-                <select name="qc_name" required>
-                    <option value="">Select QC</option>
+        <input type="hidden" name="return_ot_date"
+               value="{{ request.values.get('return_ot_date', '') }}">
 
-                    {% for q in roster %}
-                    <option value="{{ q.qc_name }}"
-                        {% if record.qc_name == q.qc_name %}selected{% endif %}>
-                        {{ q.qc_name }}
+        <div class="form-group">
+            <label>PROJECT</label>
+            <input type="text"
+                   value="{{ project.name }}"
+                   disabled>
+        </div>
+
+        <div class="form-group">
+            <label>QC NAME</label>
+            <select name="qc_name" required>
+                {% for r in roster %}
+                    <option value="{{ r.qc_name }}"
+                        {% if r.qc_name == record.qc_name %}selected{% endif %}>
+                        {{ r.qc_name|title }}
                     </option>
-                    {% endfor %}
-                </select>
-            </div>
-
-            <div>
-                <label>OT Date</label>
-                <input type="date"
-                    name="ot_date"
-                    value="{{ record.ot_date.isoformat() }}"
-                    required>
-            </div>
-
-            <div>
-                <label>OT Hours</label>
-                <input type="number"
-                    name="ot_hours"
-                    min="0.01"
-                    max="24"
-                    step="0.01"
-                    value="{{ '%.2f'|format(record.ot_hours) }}"
-                    required>
-            </div>
-
+                {% endfor %}
+            </select>
         </div>
 
-        <div>
-            <label>Reason for OT</label>
+        <div class="form-group">
+            <label>OT DATE</label>
+            <input type="date"
+                   name="ot_date"
+                   value="{{ record.ot_date }}"
+                   required>
+        </div>
+
+        <div class="form-group">
+            <label>OT HOURS</label>
+            <input type="number"
+                   name="ot_hours"
+                   min="0.01"
+                   max="24"
+                   step="0.01"
+                   value="{{ record.ot_hours }}"
+                   required>
+        </div>
+
+        <div class="form-group">
+            <label>REASON</label>
             <textarea name="reason"
-                rows="4"
-                required>{{ record.reason }}</textarea>
-        </div>
-
-        <div class="record-info">
-            <p>
-                <strong>Submitted By:</strong>
-                {{ record.submitter.full_name if record.submitter else "Unknown" }}
-            </p>
-
-            <p>
-                <strong>Submitted At:</strong>
-                {{ record.created_at.strftime("%b %d, %Y %I:%M %p") if record.created_at else "-" }}
-            </p>
+                      rows="4"
+                      required>{{ record.reason }}</textarea>
         </div>
 
         <div class="form-actions">
@@ -95,162 +78,102 @@
                 Save Changes
             </button>
 
-            <a href="{{ url_for('ot_records') }}"
-                class="btn-secondary">
+            <a href="{{ return_url }}" class="btn-secondary">
                 Cancel
             </a>
         </div>
 
     </form>
+
 </div>
 
 <style>
-.panel {
-    background: var(--card);
-    border: 1px solid var(--border, #e5e7eb);
+.form-card {
+    background: #fff;
+    padding: 25px;
     border-radius: 12px;
-    padding: 22px;
-    margin-bottom: 20px;
+    max-width: 650px;
+    margin-top: 20px;
+    box-shadow: 0 3px 12px rgba(0,0,0,.06);
 }
 
-.panel-header {
+.form-card h2 {
+    margin-top: 0;
     margin-bottom: 22px;
+    color: #222;
 }
 
-.panel-header h2 {
-    margin: 0 0 7px;
-}
-
-.panel-header p {
-    color: var(--muted, #64748b);
-    font-size: 14px;
-    margin: 0;
-}
-
-.form-grid {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px;
+.form-group {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
     margin-bottom: 18px;
 }
 
-label {
-    display: block;
-    font-size: 13px;
-    font-weight: 600;
-    margin-bottom: 7px;
+.form-group label {
+    font-size: 12px;
+    font-weight: 700;
+    color: #555;
 }
 
-input, select, textarea {
+.form-group input,
+.form-group select,
+.form-group textarea {
     width: 100%;
-    box-sizing: border-box;
-    padding: 11px;
-    border: 1px solid var(--border);
+    padding: 11px 12px;
+    border: 1px solid #ccc;
     border-radius: 7px;
-    font: inherit;
-    background: var(--card);
-    color: inherit;
+    font-size: 14px;
+    box-sizing: border-box;
 }
 
-select option {
-    background: var(--card);
-    color: inherit;
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus {
+    outline: none;
+    border-color: #43c59e;
 }
 
-/* Dropdown border */
-select {
-    border: 1px solid #ffffff;
-}
-
-/* Dropdown options/results */
-select option {
-    background: #000000;
-    color: #ffffff;
-}
-
-/* OT Date and OT Hours border */
-input[type="date"],
-input[type="number"] {
-    border: 1px solid #ffffff;
-    background: var(--card);
-    color: inherit;
-    color-scheme: dark;
-}
-
-/* Calendar icon */
-input[type="date"]::-webkit-calendar-picker-indicator {
-    filter: invert(1);
-    cursor: pointer;
-}
-
-input[readonly] {
-    background: var(--card);
-    color: inherit;
-    cursor: not-allowed;
-}
-
-small {
-    display: block;
-    color: var(--muted, #64748b);
-    margin-top: 5px;
-}
-
-/* Reason for OT - White Background */
-textarea[name="reason"] {
-    background: var(--card);
-    color: inherit;
-    border: 1px solid #ffffff;
-}
-
-textarea[name="reason"]::placeholder {
-    color: #6b7280;
-}
-
-.record-info {
-    padding: 12px 15px;
-    background: var(--card);
-    color: inherit;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    margin-bottom: 20px;
-}
-
-.record-info p {
-    margin: 5px 0;
-    font-size: 13px;
+.form-group input:disabled {
+    background: #f1f1f1;
+    color: #555;
 }
 
 .form-actions {
     display: flex;
     gap: 10px;
+    margin-top: 25px;
     flex-wrap: wrap;
 }
 
-.btn-primary, .btn-secondary {
+.btn-primary,
+.btn-secondary {
     display: inline-block;
-    padding: 11px 17px;
-    border: 0;
+    padding: 11px 20px;
+    border: none;
     border-radius: 7px;
-    cursor: pointer;
     text-decoration: none;
+    font-size: 14px;
     font-weight: 600;
-    font-size: 13px;
+    cursor: pointer;
 }
 
 .btn-primary {
-    background: #2563eb;
-    color: white;
+    background: #43c59e;
+    color: #fff;
+}
+
+.btn-primary:hover {
+    background: #35ad89;
 }
 
 .btn-secondary {
     background: #e5e7eb;
-    color: #111827;
+    color: #333;
 }
 
-@media (max-width: 650px) {
-    .form-grid {
-        grid-template-columns: 1fr;
-    }
+.btn-secondary:hover {
+    background: #d1d5db;
 }
 </style>
 
