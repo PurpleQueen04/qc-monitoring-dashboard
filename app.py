@@ -3027,24 +3027,25 @@ def ot_records():
 
 @app.route("/admin/ot/<int:ot_id>/edit", methods=["GET", "POST"])
 @login_required
+@admin_required
 def edit_ot(ot_id):
-    u = current_user()
-
     record = db.session.get(OTRecord, ot_id)
 
     if not record:
         abort(404)
 
-    # Enforce project access.
-    allowed_ids = allowed_project_ids()
-
-    if record.project_id not in allowed_ids:
-        abort(403)
-
     project = db.session.get(Project, record.project_id)
 
     if not project:
         abort(404)
+
+    # Preserve OT HRS filters when returning to the list.
+    return_url = url_for(
+        "ot_records",
+        project_id=request.values.get("return_project_id", ""),
+        qc_name=request.values.get("return_qc_name", ""),
+        ot_date=request.values.get("return_ot_date", "")
+    )
 
     if request.method == "POST":
         qc_name = request.form.get("qc_name", "").strip()
@@ -3084,7 +3085,6 @@ def edit_ot(ot_id):
                 url_for("edit_ot", ot_id=record.id)
             )
 
-        # QC must belong to the same project as this OT record.
         if not Roster.query.filter_by(
             project_id=record.project_id,
             qc_name=qc_name
@@ -3109,14 +3109,22 @@ def edit_ot(ot_id):
             f"{ot_hours} hours"
         )
 
-        db.session.commit()
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Failed to update OT record.")
+            flash("Unable to update OT record.", "error")
+            return redirect(
+                url_for("edit_ot", ot_id=record.id)
+            )
 
         flash(
             "OT record updated successfully.",
             "success"
         )
 
-        return redirect(url_for("ot_records"))
+        return redirect(return_url)
 
     roster = Roster.query.filter_by(
         project_id=record.project_id
@@ -3126,7 +3134,8 @@ def edit_ot(ot_id):
         "ot_edit.html",
         record=record,
         project=project,
-        roster=roster
+        roster=roster,
+        return_url=return_url
     )
 
 
@@ -3143,6 +3152,16 @@ def delete_ot(ot_id):
     if not record:
         abort(404)
 
+    return_project_id = request.form.get(
+        "return_project_id", ""
+    )
+    return_qc_name = request.form.get(
+        "return_qc_name", ""
+    )
+    return_ot_date = request.form.get(
+        "return_ot_date", ""
+    )
+
     details = (
         f"OT #{record.id} | {record.qc_name} | "
         f"{record.ot_date} | {record.ot_hours} hours"
@@ -3150,10 +3169,24 @@ def delete_ot(ot_id):
 
     audit("OT_DELETE", details)
     db.session.delete(record)
-    db.session.commit()
 
-    flash("OT record deleted successfully.", "success")
-    return redirect(url_for("ot_records"))
+    try:
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Failed to delete OT record.")
+        flash("Unable to delete OT record.", "error")
+    else:
+        flash("OT record deleted successfully.", "success")
+
+    return redirect(
+        url_for(
+            "ot_records",
+            project_id=return_project_id,
+            qc_name=return_qc_name,
+            ot_date=return_ot_date
+        )
+    )
 
 
 # =========================================================
