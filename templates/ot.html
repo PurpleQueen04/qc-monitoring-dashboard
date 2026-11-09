@@ -193,17 +193,21 @@
 <!-- OT HISTORY TABLE -->
 
 <div class="panel">
-    <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+    <div class="panel-header"
+         style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+
         <div>
             <h2>Overtime History</h2>
             <p>{{ records|length }} record(s) found.</p>
         </div>
 
         <a
-            href="{{ url_for('export_overtime',
-                             project_id=selected_project,
-                             qc_name=selected_qc,
-                             ot_date=selected_date) }}"
+            href="{{ url_for(
+                'export_overtime',
+                project_id=selected_project,
+                qc_name=selected_qc,
+                ot_date=selected_date
+            ) }}"
             class="btn-primary"
             style="text-decoration: none;"
         >
@@ -261,6 +265,7 @@
                     {% if is_admin %}
                     <td class="action-cell">
 
+                        <!-- EDIT -->
                         <a href="{{ url_for(
                             'edit_ot',
                             ot_id=r.id,
@@ -272,9 +277,10 @@
                             Edit
                         </a>
 
+                        <!-- DELETE -->
                         <form method="POST"
-                            action="{{ url_for('delete_ot', ot_id=r.id) }}"
-                            class="ot-delete-form">
+                              action="{{ url_for('delete_ot', ot_id=r.id) }}"
+                              class="ot-delete-form">
 
                             <input type="hidden"
                                 name="return_project_id"
@@ -404,6 +410,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     cursor: pointer;
 }
 
+/* Disabled QC dropdown */
 select:disabled {
     opacity: .6;
     cursor: not-allowed;
@@ -569,6 +576,7 @@ document.addEventListener("DOMContentLoaded", function () {
     });
 
 
+    
     /* =========================================
        PROJECT AND QC DROPDOWN
     ========================================= */
@@ -604,7 +612,9 @@ document.addEventListener("DOMContentLoaded", function () {
         qcSelect.disabled = matchingQCs.length === 0;
 
         if (matchingQCs.length === 0) {
-            placeholder.textContent = "No QCs in this project";
+            placeholder.textContent = selectedProject
+                ? "No QCs in this project"
+                : "Select Project First";
         }
     }
 
