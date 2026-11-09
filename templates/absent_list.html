@@ -70,7 +70,7 @@
         {% for record in records %}
         <tr>
             <td>{{ record.project }}</td>
-            <td>{{ record.name }}</td>
+            <td>{{ record.name|title }}</td>
             <td>{{ record.date }}</td>
 
             <td class="rate-column">
