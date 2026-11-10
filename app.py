@@ -1168,19 +1168,32 @@ def add_cut_time(roster_id):
     # Resolve shared QC rosters before saving anything.
     shared_rosters = get_qc_shared_rosters(roster.qc_name)
 
-    if not shared_rosters or roster.id not in {
-        item.id for item in shared_rosters
-    }:
-        abort(403)
+if not shared_rosters:
+    app.logger.error(
+        "ATTENDANCE 403: No shared rosters found | "
+        "QC Name: %s | Roster ID: %s | Project ID: %s | "
+        "Actor: %s | Allowed Projects: %s",
+        roster.qc_name,
+        roster.id,
+        roster.project_id,
+        current_user().username,
+        allowed_project_ids()
+    )
+    abort(403)
 
-    # Only active shared rosters receive new cut-time sessions.
-    active_shared_rosters = [
-        item for item in shared_rosters
-        if item.active
-    ]
+shared_roster_ids = {
+    item.id for item in shared_rosters
+}
 
-    if not active_shared_rosters:
-        abort(403)
+if roster.id not in shared_roster_ids:
+    app.logger.error(
+        "ATTENDANCE 403: Source roster missing from shared rosters | "
+        "QC Name: %s | Roster ID: %s | Shared IDs: %s",
+        roster.qc_name,
+        roster.id,
+        sorted(shared_roster_ids)
+    )
+    abort(403)
 
     out_s = request.form.get("time_out", "").strip()
     in_s = request.form.get("time_in", "").strip()
