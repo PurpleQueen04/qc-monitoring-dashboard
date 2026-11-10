@@ -1,0 +1,232 @@
+
+{% extends "base.html" %}
+
+{% block body %}
+
+<div class="topline">
+    <div>
+        <p class="eyebrow">QC PERFORMANCE</p>
+        <h1>Edit Performance Record</h1>
+        <p class="muted">
+            Update the QC performance information below.
+        </p>
+    </div>
+</div>
+
+<section class="card edit-performance-card">
+
+    <form method="POST">
+
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+        <!-- PRESERVE DASHBOARD FILTERS -->
+        {% for project_id in request.args.getlist('project_ids') %}
+        <input
+            type="hidden"
+            name="project_ids"
+            value="{{ project_id }}"
+        >
+        {% endfor %}
+
+        <input
+            type="hidden"
+            name="date"
+            value="{{ request.args.get('date', record.work_date.isoformat()) }}"
+        >
+
+        <div class="form-grid">
+
+            <!-- PROJECT -->
+            <label>
+                Project
+                <input
+                    type="text"
+                    value="{{ project.name }}"
+                    readonly
+                >
+            </label>
+
+            <!-- QC NAME -->
+            <label>
+                QC Name
+                <input
+                    type="text"
+                    name="qc_name"
+                    value="{{ record.qc_name }}"
+                    required
+                >
+            </label>
+
+            <!-- QC ASSIGNED -->
+            <label>
+                QC Assigned
+                <input
+                    type="text"
+                    name="qc_assigned"
+                    value="{{ record.qc_assigned or '' }}"
+                >
+            </label>
+
+            <!-- WORK DATE -->
+            <label>
+                Work Date
+                <input
+                    type="date"
+                    name="work_date"
+                    value="{{ record.work_date.isoformat() }}"
+                    required
+                >
+            </label>
+
+            <!-- MANHOURS -->
+            <label>
+                Manhours
+                <input
+                    type="number"
+                    name="manhours"
+                    step="0.01"
+                    min="0"
+                    value="{{ record.manhours if record.manhours is not none else '' }}"
+                >
+            </label>
+
+            <!-- WORKLOAD -->
+            <label>
+                Workload
+                <input
+                    type="number"
+                    name="workload"
+                    step="0.01"
+                    min="0"
+                    value="{{ record.workload if record.workload is not none else 0 }}"
+                    required
+                >
+            </label>
+
+        </div>
+
+        <!-- REMARKS -->
+        <label class="remarks-field">
+            Remarks
+            <textarea
+                name="remarks"
+                rows="4"
+                placeholder="Enter remarks..."
+            >{{ record.remarks or '' }}</textarea>
+        </label>
+
+        <!-- BUTTONS -->
+        <div class="edit-actions">
+
+            <button type="submit" class="small save-btn">
+                Save Changes
+            </button>
+
+            <a
+                href="{{ url_for(
+                    'dashboard',
+                    project_ids=request.args.getlist('project_ids'),
+                    date=request.args.get('date', record.work_date.isoformat())
+                ) }}"
+                class="small cancel-btn"
+            >
+                Cancel
+            </a>
+
+        </div>
+
+    </form>
+
+</section>
+
+<style>
+.edit-performance-card {
+    max-width: 850px;
+    margin: 20px auto;
+    padding: 24px;
+}
+
+.form-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+}
+
+.form-grid label,
+.remarks-field {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.form-grid input,
+.remarks-field textarea {
+    width: 100%;
+    padding: 11px 12px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    font-weight: 400;
+}
+
+.form-grid input[readonly] {
+    opacity: 0.75;
+    cursor: not-allowed;
+}
+
+.remarks-field {
+    margin-top: 20px;
+}
+
+.remarks-field textarea {
+    resize: vertical;
+}
+
+.edit-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 22px;
+}
+
+.save-btn {
+    background: #16a34a;
+    color: white;
+    border: 0;
+}
+
+.save-btn:hover {
+    background: #15803d;
+}
+
+.cancel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    background: #64748b;
+    color: white;
+    border-radius: 6px;
+    padding: 9px 16px;
+}
+
+.cancel-btn:hover {
+    background: #475569;
+    color: white;
+}
+
+@media (max-width: 600px) {
+    .form-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .edit-performance-card {
+        padding: 16px;
+    }
+}
+</style>
+
+{% endblock %}
