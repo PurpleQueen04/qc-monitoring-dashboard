@@ -215,7 +215,7 @@
                         {{ project_names.get(r.project_id, 'Unknown Project') }}
                     </td>
 
-                    <td>{{ r.qc_name }}</td>
+                    <td>{{ r.qc_name|title }}</td>
 
                     <td>
                         {{ r.qc_assigned or "—" }}
