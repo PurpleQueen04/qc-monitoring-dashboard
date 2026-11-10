@@ -1,4 +1,4 @@
-
+```html
 {% extends "base.html" %}
 
 {% block body %}
@@ -17,6 +17,8 @@
 
     <form method="POST"
           action="{{ url_for('edit_ot', ot_id=record.id) }}">
+
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
         <!-- Preserve OT History filters when saving -->
         <input type="hidden" name="return_project_id"
@@ -178,3 +180,4 @@
 </style>
 
 {% endblock %}
+```
