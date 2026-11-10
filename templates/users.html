@@ -1,4 +1,4 @@
-
+```html
 {% extends "base.html" %}
 {% block body %}
 
@@ -9,6 +9,10 @@
     <h2>Create user</h2>
 
     <form method="post" class="gridform">
+
+        <!-- CSRF PROTECTION -->
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
         <label>Full Name
             <input name="full_name" required>
         </label>
@@ -106,6 +110,9 @@
                               action="{{ url_for('delete_user', user_id=u.id) }}"
                               style="display:inline;"
                               onsubmit="return confirmDeleteAccount(this);">
+
+                            <!-- CSRF PROTECTION -->
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
                             <button type="submit" class="btn-small btn-delete">
                                 DELETE
@@ -210,3 +217,4 @@ document.addEventListener("DOMContentLoaded", function () {
 </script>
 
 {% endblock %}
+```
