@@ -1,0 +1,322 @@
+
+{% extends "base.html" %}
+
+{% block body %}
+
+<div class="topline">
+    <div>
+        <p class="eyebrow">ADMINISTRATION</p>
+        <h1>QC Accounts</h1>
+        <p class="muted">Manage QC users and project assignments.</p>
+    </div>
+</div>
+
+<style>
+    .accounts-container {
+        display: grid;
+        grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+    }
+
+    .account-card {
+        background: var(--card, #17212b);
+        border: 1px solid var(--border, #334155);
+        border-radius: 14px;
+        padding: 20px;
+    }
+
+    .account-card h2 {
+        margin: 0 0 18px;
+        font-size: 18px;
+    }
+
+    .account-form {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .account-form label {
+        font-size: 13px;
+        font-weight: 600;
+    }
+
+    .account-form input,
+    .account-form select {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 11px;
+        border-radius: 8px;
+        border: 1px solid #64748b;
+        background: #fff;
+        color: #111827;
+    }
+
+    .project-options {
+        max-height: 190px;
+        overflow-y: auto;
+        padding: 10px;
+        border: 1px solid #64748b;
+        border-radius: 8px;
+        background: #fff;
+        color: #111827;
+    }
+
+    .project-option {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        padding: 6px 2px;
+        font-size: 13px;
+    }
+
+    .project-option input {
+        width: auto;
+    }
+
+    .btn-green {
+        background: #43c59e;
+        color: #06251b;
+        border: 0;
+        border-radius: 8px;
+        padding: 11px 15px;
+        font-weight: 700;
+        cursor: pointer;
+    }
+
+    .btn-green:hover {
+        background: #35ae8b;
+    }
+
+    .btn-edit {
+        background: #2563eb;
+        color: white;
+        border: 0;
+        border-radius: 6px;
+        padding: 7px 11px;
+        cursor: pointer;
+    }
+
+    .btn-delete {
+        background: #dc2626;
+        color: white;
+        border: 0;
+        border-radius: 6px;
+        padding: 7px 11px;
+        cursor: pointer;
+    }
+
+    .accounts-table-wrap {
+        overflow-x: auto;
+    }
+
+    .accounts-table {
+        width: 100%;
+        border-collapse: collapse;
+        min-width: 650px;
+    }
+
+    .accounts-table th,
+    .accounts-table td {
+        padding: 12px 10px;
+        border-bottom: 1px solid var(--border, #334155);
+        text-align: left;
+        vertical-align: middle;
+        font-size: 13px;
+    }
+
+    .accounts-table th {
+        color: #43c59e;
+        font-size: 11px;
+        letter-spacing: .5px;
+    }
+
+    .account-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 7px;
+    }
+
+    .status-active {
+        color: #43c59e;
+        font-weight: 700;
+    }
+
+    .status-inactive {
+        color: #f87171;
+        font-weight: 700;
+    }
+
+    .assigned-projects {
+        line-height: 1.8;
+    }
+
+    .muted-small {
+        font-size: 12px;
+        color: var(--muted, #94a3b8);
+    }
+
+    @media(max-width: 900px) {
+        .accounts-container {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+
+<div class="accounts-container">
+
+    <!-- CREATE ACCOUNT -->
+    <section class="account-card">
+        <h2>Create QC Account</h2>
+
+        <form method="POST"
+              action="{{ url_for('accounts') }}"
+              class="account-form">
+
+            <input type="hidden" name="csrf_token"
+                   value="{{ csrf_token() }}">
+
+            <label>Full Name</label>
+            <input type="text"
+                   name="full_name"
+                   placeholder="QC Full Name"
+                   required>
+
+            <label>Username</label>
+            <input type="text"
+                   name="username"
+                   placeholder="Username"
+                   required>
+
+            <label>Password</label>
+            <input type="password"
+                   name="password"
+                   minlength="6"
+                   placeholder="At least 6 characters"
+                   required>
+
+            <label>Role</label>
+            <select name="role" required>
+                <option value="QC" selected>QC</option>
+                <option value="Admin">Admin</option>
+            </select>
+
+            <label>Assigned Projects</label>
+
+            <div class="project-options">
+                {% for project in projects %}
+                    <label class="project-option">
+                        <input type="checkbox"
+                               name="project_ids"
+                               value="{{ project.id }}">
+                        {{ project.name }}
+                    </label>
+                {% else %}
+                    <p class="muted-small">No projects available.</p>
+                {% endfor %}
+            </div>
+
+            <p class="muted-small">
+                Select all projects this QC account is allowed to access.
+            </p>
+
+            <button type="submit" class="btn-green">
+                Create Account
+            </button>
+        </form>
+    </section>
+
+    <!-- ACCOUNT LIST -->
+    <section class="account-card">
+        <h2>Existing Accounts</h2>
+
+        <div class="accounts-table-wrap">
+            <table class="accounts-table">
+                <thead>
+                    <tr>
+                        <th>NAME</th>
+                        <th>USERNAME</th>
+                        <th>ROLE</th>
+                        <th>ASSIGNED PROJECTS</th>
+                        <th>STATUS</th>
+                        <th>ACTIONS</th>
+                    </tr>
+                </thead>
+
+                <tbody>
+                    {% for user in users %}
+                    <tr>
+                        <td>{{ user.full_name }}</td>
+
+                        <td>{{ user.username }}</td>
+
+                        <td>{{ user.role }}</td>
+
+                        <td class="assigned-projects">
+                            {% if user.role|lower == 'admin' %}
+                                All Projects
+                            {% elif user.assigned_projects %}
+                                {% for project in user.assigned_projects|sort(attribute='name') %}
+                                    {{ project.name }}{% if not loop.last %}, {% endif %}
+                                {% endfor %}
+                            {% else %}
+                                <span class="muted-small">No assigned project</span>
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            {% if user.active %}
+                                <span class="status-active">ACTIVE</span>
+                            {% else %}
+                                <span class="status-inactive">INACTIVE</span>
+                            {% endif %}
+                        </td>
+
+                        <td>
+                            <div class="account-actions">
+
+                                <a href="{{ url_for(
+                                    'edit_account',
+                                    user_id=user.id
+                                ) }}">
+                                    <button type="button" class="btn-edit">
+                                        Edit
+                                    </button>
+                                </a>
+
+                                <form method="POST"
+                                      action="{{ url_for(
+                                          'delete_account',
+                                          user_id=user.id
+                                      ) }}"
+                                      onsubmit="return confirm('Are you sure you want to delete this account?');">
+
+                                    <input type="hidden"
+                                           name="csrf_token"
+                                           value="{{ csrf_token() }}">
+
+                                    <button type="submit"
+                                            class="btn-delete">
+                                        Delete
+                                    </button>
+                                </form>
+
+                            </div>
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="muted-small">
+                            No accounts found.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+</div>
+
+{% endblock %}
