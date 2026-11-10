@@ -1,4 +1,4 @@
-
+```html
 {% extends "base.html" %}
 
 {% block body %}
@@ -15,6 +15,9 @@
 <div class="card edit-user-card">
 
     <form method="POST">
+
+        <!-- CSRF PROTECTION -->
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
         <div class="form-group">
             <label for="full_name">Full Name</label>
@@ -215,3 +218,4 @@ document.addEventListener("DOMContentLoaded", function () {
 </script>
 
 {% endblock %}
+```
