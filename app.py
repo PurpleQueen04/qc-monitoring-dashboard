@@ -317,13 +317,15 @@ def allowed_project_ids():
     return sorted(ids)
 
 
+
 def get_qc_shared_rosters(qc_name):
     """
-    Get all matching roster entries for one QC account
-    across all projects assigned to that account.
+    Get all matching roster entries for one QC name
+    across projects accessible to the current user.
 
-    Includes inactive roster entries so existing historical
-    attendance records can be preserved and synchronized.
+    A QC login account is NOT required.
+    Includes inactive roster entries to preserve
+    historical attendance records.
     """
 
     normalized_name = normalize_text(qc_name)
@@ -331,41 +333,26 @@ def get_qc_shared_rosters(qc_name):
     if not normalized_name:
         return []
 
-    matching_users = [
-        user
-        for user in User.query.filter_by(
-            role="QC",
-            active=True
-        ).all()
-        if normalize_text(user.full_name) == normalized_name
-    ]
-
-    if len(matching_users) != 1:
-        return []
-
-    qc_user = matching_users[0]
-
-    assigned_ids = {
-        project.id for project in qc_user.assigned_projects
-    }
-
-    if qc_user.assigned_project_id:
-        assigned_ids.add(qc_user.assigned_project_id)
-
-    if not assigned_ids:
-        return []
-
     actor = current_user()
 
-    if actor and actor.role != "ADMIN":
-        actor_allowed_ids = set(allowed_project_ids())
+    # Admin can access all projects.
+    if actor and actor.role == "ADMIN":
+        allowed_ids = {
+            project.id
+            for project in Project.query.all()
+        }
 
-        if not assigned_ids.issubset(actor_allowed_ids):
-            return []
+    # QC can access assigned projects only.
+    else:
+        allowed_ids = set(allowed_project_ids())
 
-    # Include active and inactive roster entries.
+    if not allowed_ids:
+        return []
+
+    # Find matching roster entries directly.
+    # No matching User account is required.
     rosters = Roster.query.filter(
-        Roster.project_id.in_(assigned_ids)
+        Roster.project_id.in_(allowed_ids)
     ).order_by(
         Roster.project_id,
         Roster.qc_name
@@ -376,7 +363,6 @@ def get_qc_shared_rosters(qc_name):
         for roster in rosters
         if normalize_text(roster.qc_name) == normalized_name
     ]
-    
 
 
 def project_or_404(project_id):
