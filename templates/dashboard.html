@@ -385,7 +385,7 @@
                             · {{ a.leave_type|title }} Leave
                         {% endif %}
 
-                        {% if a and a.time_left %}
+                        {% if a and a.time_left and a.status == "UNDERTIME" %}
                             · Time left {{ a.time_left }}
                         {% endif %}
                     </small>
@@ -461,11 +461,14 @@
                     </select>
                 </div>
 
+                <!-- TIME LEFT: UNDERTIME ONLY -->
                 <input
                     name="time_left"
                     type="time"
+                    class="time-left-input"
                     placeholder="Time left"
                     value="{{ a.time_left if a and a.time_left else '' }}"
+                    style="display: {% if a and a.status == 'UNDERTIME' %}block{% else %}none{% endif %};"
                 >
 
                 <button type="submit" class="small">
@@ -580,13 +583,14 @@ window.addEventListener('pageshow', function() {
 });
 
 
-// SHOW / HIDE LEAVE TYPE
+// SHOW / HIDE ATTENDANCE FIELDS
 document.querySelectorAll('.attendance-form').forEach(function(form) {
     const statusSelect = form.querySelector('.attendance-status');
     const leaveGroup = form.querySelector('.leave-type-group');
     const leaveSelect = form.querySelector('.leave-type-select');
+    const timeLeftInput = form.querySelector('.time-left-input');
 
-    function toggleLeaveType() {
+    function toggleAttendanceFields() {
         if (statusSelect.value === 'LEAVE') {
             leaveGroup.style.display = 'block';
             leaveSelect.required = true;
@@ -595,10 +599,17 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
             leaveSelect.required = false;
             leaveSelect.value = '';
         }
+
+        if (statusSelect.value === 'UNDERTIME') {
+            timeLeftInput.style.display = 'block';
+        } else {
+            timeLeftInput.style.display = 'none';
+            timeLeftInput.value = '';
+        }
     }
 
-    statusSelect.addEventListener('change', toggleLeaveType);
-    toggleLeaveType();
+    statusSelect.addEventListener('change', toggleAttendanceFields);
+    toggleAttendanceFields();
 });
 
 
@@ -606,18 +617,6 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
 const projectCheckboxes = document.querySelectorAll('.project-checkbox');
 const selectAllProjects = document.getElementById('select-all-projects');
 const projectSelectionLabel = document.getElementById('project-selection-label');
-
-document.querySelector('.filters').addEventListener('submit', function() {
-    const checkedCount = document.querySelectorAll(
-        '.project-checkbox:checked'
-    ).length;
-
-    if (checkedCount === 0) {
-        projectCheckboxes.forEach(function(checkbox) {
-            checkbox.checked = true;
-        });
-    }
-});
 
 function updateProjectSelection() {
     if (!projectSelectionLabel) return;
@@ -660,6 +659,20 @@ if (selectAllProjects) {
         updateProjectSelection();
     });
 }
+
+// If no project is selected when Apply is clicked,
+// select all projects before submitting.
+document.querySelector('.filters').addEventListener('submit', function() {
+    const checkedCount = document.querySelectorAll(
+        '.project-checkbox:checked'
+    ).length;
+
+    if (checkedCount === 0) {
+        projectCheckboxes.forEach(function(checkbox) {
+            checkbox.checked = true;
+        });
+    }
+});
 
 updateProjectSelection();
 </script>
