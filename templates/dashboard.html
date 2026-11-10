@@ -11,7 +11,6 @@
     </div>
 
     <form class="filters" method="get" action="{{ url_for('dashboard') }}">
-
         <label>
             Project
 
@@ -36,10 +35,7 @@
 
                 <div class="project-dropdown-menu">
                     <label class="project-option select-all-option">
-                        <input
-                            type="checkbox"
-                            id="select-all-projects"
-                        >
+                        <input type="checkbox" id="select-all-projects">
                         <b>Select All Projects</b>
                     </label>
 
@@ -72,7 +68,6 @@
         </label>
 
         <button type="submit" class="small">Apply</button>
-
     </form>
 </div>
 
@@ -154,6 +149,8 @@
         action="{{ url_for('upload_csv') }}"
         enctype="multipart/form-data"
     >
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
         {% for project_id in selected_project_ids %}
         <input
             type="hidden"
@@ -205,6 +202,10 @@
                     <th>WORKLOAD</th>
                     <th>SPEED</th>
                     <th>REMARKS</th>
+
+                    {% if current_user.role == "ADMIN" %}
+                    <th>ACTION</th>
+                    {% endif %}
                 </tr>
             </thead>
 
@@ -217,9 +218,7 @@
 
                     <td>{{ r.qc_name|title }}</td>
 
-                    <td>
-                        {{ r.qc_assigned or "—" }}
-                    </td>
+                    <td>{{ r.qc_assigned or "—" }}</td>
 
                     <td>
                         {{ "%.2f"|format(r.manhours) if r.manhours is not none else "—" }}
@@ -240,11 +239,58 @@
                     <td>
                         {{ r.remarks or "—" }}
                     </td>
+
+                    {% if current_user.role == "ADMIN" %}
+                    <td>
+                        <div class="inline">
+                            <a
+                                href="{{ url_for(
+                                    'edit_performance',
+                                    performance_id=r.id,
+                                    project_ids=selected_project_ids,
+                                    date=day.isoformat()
+                                ) }}"
+                                class="small"
+                            >
+                                Edit
+                            </a>
+
+                            <form
+                                method="post"
+                                action="{{ url_for('delete_performance', performance_id=r.id) }}"
+                                onsubmit="return confirm('Are you sure you want to delete this performance record?');"
+                            >
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                                <input
+                                    type="hidden"
+                                    name="date"
+                                    value="{{ day.isoformat() }}"
+                                >
+
+                                {% for project_id in selected_project_ids %}
+                                <input
+                                    type="hidden"
+                                    name="project_ids"
+                                    value="{{ project_id }}"
+                                >
+                                {% endfor %}
+
+                                <button type="submit" class="small danger">
+                                    Delete
+                                </button>
+                            </form>
+                        </div>
+                    </td>
+                    {% endif %}
                 </tr>
 
                 {% else %}
                 <tr>
-                    <td colspan="7" class="empty">
+                    <td
+                        colspan="{{ 8 if current_user.role == 'ADMIN' else 7 }}"
+                        class="empty"
+                    >
                         No performance records for the selected project and date.
                     </td>
                 </tr>
@@ -311,6 +357,8 @@
                 action="{{ url_for('update_attendance', roster_id=person.roster_id) }}"
                 class="inline attendance-form"
             >
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
                 <input
                     type="hidden"
                     name="work_date"
@@ -388,6 +436,8 @@
                 action="{{ url_for('add_cut_time', roster_id=person.roster_id) }}"
                 class="inline cut"
             >
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
                 <input
                     type="hidden"
                     name="work_date"
@@ -504,7 +554,6 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
     }
 
     statusSelect.addEventListener('change', toggleLeaveType);
-
     toggleLeaveType();
 });
 
@@ -569,7 +618,6 @@ if (selectAllProjects) {
 }
 
 updateProjectSelection();
-
 </script>
 
 
@@ -661,7 +709,6 @@ updateProjectSelection();
     letter-spacing: normal;
 }
 
-
 /* CUT-TIME HISTORY */
 .cut-time-history {
     margin-top: 12px;
@@ -699,7 +746,6 @@ updateProjectSelection();
     font-size: 14px;
     font-weight: 700;
 }
-
 </style>
 
 {% endblock %}
