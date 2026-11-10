@@ -10,8 +10,8 @@
 <section class="card">
     <h2>Add QC to Project</h2>
     <p class="muted">
-        Select the QC account first. The account must already be assigned
-        to the selected project in Accounts.
+        Add a QC name to a project. QC accounts will see only the roster
+        entries belonging to projects assigned to their account.
     </p>
 
     <form method="post" class="gridform">
@@ -28,21 +28,10 @@
         </label>
 
         <label>
-            QC Account
-            <select name="qc_user_id" id="qcAccountSelect" required>
-                <option value="">Select QC Account</option>
-                {% for u in qc_accounts %}
-                <option value="{{ u.id }}">{{ u.full_name }} ({{ u.username }})</option>
-                {% endfor %}
-            </select>
-        </label>
-
-        <label>
-            QC Name / Roster Display Name
+            QC Name
             <input
                 name="qc_name"
-                id="qcNameInput"
-                placeholder="Enter the QC name shown in the roster"
+                placeholder="Enter QC name"
                 required
             >
         </label>
@@ -51,89 +40,15 @@
     </form>
 </section>
 
-<!-- LINK EXISTING UNLINKED ROSTER ENTRIES -->
-<section class="card">
-    <div class="roster-header">
-        <div>
-            <h2>Link Existing Roster Entries</h2>
-            <p class="muted">
-                These roster entries do not have a linked QC account yet.
-                Link each entry to the correct QC account to enable shared
-                Attendance and Cut-Time across assigned projects.
-            </p>
-        </div>
-    </div>
-
-    <div class="table-wrap">
-        <table>
-            <thead>
-                <tr>
-                    <th>QC Name</th>
-                    <th>Project</th>
-                    <th>Link to QC Account</th>
-                    <th>Action</th>
-                </tr>
-            </thead>
-
-            <tbody>
-                {% for r in unlinked_rosters %}
-                <tr>
-                    <td>{{ r.qc_name|title }}</td>
-                    <td>{{ r.project.name if r.project else "Unknown Project" }}</td>
-                    <td>
-                        <form
-                            method="post"
-                            action="{{ url_for('link_roster_to_qc') }}"
-                            class="link-roster-form"
-                        >
-                            <input
-                                type="hidden"
-                                name="csrf_token"
-                                value="{{ csrf_token() }}"
-                            >
-
-                            <input
-                                type="hidden"
-                                name="roster_id"
-                                value="{{ r.id }}"
-                            >
-
-                            <select name="qc_user_id" required>
-                                <option value="">Select QC Account</option>
-                                {% for u in qc_accounts %}
-                                <option value="{{ u.id }}">
-                                    {{ u.full_name }} ({{ u.username }})
-                                </option>
-                                {% endfor %}
-                            </select>
-                    </td>
-                    <td>
-                            <button type="submit" class="link-roster-btn">
-                                Link Account
-                            </button>
-                        </form>
-                    </td>
-                </tr>
-                {% else %}
-                <tr>
-                    <td colspan="4">
-                        All existing roster entries are linked to QC accounts.
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</section>
-
 <!-- EXISTING QC ROSTER -->
 <section class="card">
     <div class="roster-header">
         <div>
             <h2>Existing QC Roster</h2>
             <p class="muted">
-                Each linked QC account appears once, with all assigned
-                roster projects listed.
+                QC names are grouped with all projects where they appear.
+                Project assignments in Accounts determine which entries a QC
+                account can view and update.
             </p>
         </div>
     </div>
@@ -164,7 +79,6 @@
             <thead>
                 <tr>
                     <th>QC Name</th>
-                    <th>QC Account</th>
                     <th>Project</th>
                     <th>Action</th>
                 </tr>
@@ -180,27 +94,14 @@
                     <td>{{ q.qc_name|title }}</td>
 
                     <td>
-                        {% if q.qc_user_id %}
-                            <span class="account-tag">
-                                {{ q.qc_account_name }}
-                            </span>
-                        {% else %}
-                            <span class="unlinked-tag">UNLINKED</span>
-                        {% endif %}
-                    </td>
-
-                    <td>
                         <div class="project-list">
                             {% for project_name in q.projects %}
-                                <span class="project-tag">
-                                    {{ project_name }}
-                                </span>
+                            <span class="project-tag">{{ project_name }}</span>
                             {% endfor %}
                         </div>
                     </td>
 
                     <td>
-                        {% if q.qc_user_id %}
                         <form
                             method="post"
                             action="{{ url_for('delete_roster_qc') }}"
@@ -214,27 +115,19 @@
 
                             <input
                                 type="hidden"
-                                name="qc_user_id"
-                                value="{{ q.qc_user_id }}"
+                                name="qc_name"
+                                value="{{ q.qc_name }}"
                             >
 
-                            <button
-                                type="submit"
-                                class="delete-roster-btn"
-                            >
+                            <button type="submit" class="delete-roster-btn">
                                 Delete
                             </button>
                         </form>
-                        {% else %}
-                            <span class="muted">Link account first</span>
-                        {% endif %}
                     </td>
                 </tr>
                 {% else %}
                 <tr>
-                    <td colspan="4">
-                        No QC roster entries found.
-                    </td>
+                    <td colspan="3">No QC roster entries found.</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -272,39 +165,13 @@
     box-sizing: border-box;
 }
 
-.link-roster-form {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 220px;
-}
-
-.link-roster-form select {
-    min-width: 180px;
-    width: 100%;
-}
-
-.link-roster-btn {
-    background: #218b68;
-    color: white;
-    padding: 8px 13px;
-    border-radius: 7px;
-    white-space: nowrap;
-}
-
-.link-roster-btn:hover {
-    background: #2ca77e;
-}
-
 .project-list {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
 }
 
-.project-tag,
-.account-tag,
-.unlinked-tag {
+.project-tag {
     display: inline-block;
     padding: 5px 9px;
     border: 1px solid #30425c;
@@ -312,11 +179,6 @@
     background: #0b1524;
     color: #9fe6d1;
     font-size: 12px;
-}
-
-.unlinked-tag {
-    color: #ffc66d;
-    border-color: #80632f;
 }
 
 .delete-roster-btn {
@@ -333,12 +195,6 @@
 @media (max-width: 600px) {
     .roster-filters {
         grid-template-columns: 1fr;
-    }
-
-    .link-roster-form {
-        min-width: 180px;
-        flex-direction: column;
-        align-items: stretch;
     }
 }
 </style>
@@ -387,16 +243,14 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 
 function confirmDelete(form) {
-    const qcUserId = form.querySelector(
-        'input[name="qc_user_id"]'
+    const qcName = form.querySelector(
+        'input[name="qc_name"]'
     ).value;
 
     return confirm(
-        "Are you sure you want to remove this QC account " +
-        "(Account ID: " + qcUserId + ") from ALL active roster projects?\n\n" +
-        "The QC will be removed from the active roster, " +
-        "but all historical Attendance, Cut-Time, " +
-        "Performance and OT records will be retained."
+        "Remove " + qcName + " from ALL active roster projects?\n\n" +
+        "Historical Attendance, Cut-Time, Performance and OT records " +
+        "will be retained."
     );
 }
 </script>
