@@ -1,3 +1,4 @@
+```html
 {% extends "base.html" %}
 {% block body %}
 
@@ -6,6 +7,9 @@
     <h2>Edit Project</h2>
 
     <form method="POST" class="gridform">
+
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
         <label>Project Name
             <input
                 type="text"
@@ -25,3 +29,4 @@
 </section>
 
 {% endblock %}
+```
