@@ -411,35 +411,41 @@ def allowed_project_ids():
 # ---------------------------------------------------------
 
 def get_qc_shared_rosters(qc_user):
-    """Return all roster rows explicitly linked to this QC account.
+    """Return active roster rows from the projects assigned to a QC account.
 
-    The account's assigned project set is authoritative. Roster names are
-    display labels only and are never used to determine identity.
-    Inactive rows are included to preserve historical attendance/cut-time.
+    QC access is project-based. Roster names are display labels; no manual
+    account-to-roster linking is required.
     """
     if not qc_user or qc_user.role != "QC":
         return []
 
-    assigned_ids = {
-        project.id for project in qc_user.assigned_projects
-    }
-    if qc_user.assigned_project_id:
-        assigned_ids.add(qc_user.assigned_project_id)
-
+    assigned_ids = set(allowed_project_ids_for_user(qc_user))
     if not assigned_ids:
         return []
 
     return Roster.query.filter(
-        Roster.qc_user_id == qc_user.id,
-        Roster.project_id.in_(assigned_ids)
-    ).order_by(
-        Roster.project_id,
-        Roster.qc_name
-    ).all()
+        Roster.project_id.in_(assigned_ids),
+        Roster.active.is_(True)
+    ).order_by(Roster.project_id, Roster.qc_name).all()
+
+
+def allowed_project_ids_for_user(user):
+    """Project IDs assigned to a user, including the legacy assignment."""
+    if not user:
+        return set()
+    ids = {project.id for project in user.assigned_projects}
+    if user.assigned_project_id:
+        ids.add(user.assigned_project_id)
+    return ids
 
 
 def get_shared_rosters_for_actor(roster):
-    """Resolve shared roster rows using account ID, never name matching."""
+    """Share a roster name across the actor's authorized project set.
+
+    QC authorization is based only on project assignment. Matching names are
+    used to keep the same roster person's attendance consistent across those
+    projects; they are not used to grant access to any other project.
+    """
     actor = current_user()
     if not actor or not roster:
         return []
@@ -448,39 +454,16 @@ def get_shared_rosters_for_actor(roster):
     if roster.project_id not in allowed_ids:
         return []
 
-    if actor.role == "QC":
-        # A QC can only act on a roster explicitly linked to their own account.
-        if roster.qc_user_id != actor.id:
-            app.logger.warning(
-                "QC ROSTER ID MISMATCH | Username: %s | User ID: %s | "
-                "Roster ID: %s | Roster QC User ID: %s",
-                actor.username, actor.id, roster.id, roster.qc_user_id
-            )
-            return []
-        return get_qc_shared_rosters(actor)
-
-    if actor.role == "ADMIN":
-        # Mapped roster: share with that account's assigned projects.
-        if roster.qc_user_id:
-            qc_user = db.session.get(User, roster.qc_user_id)
-            if not qc_user or qc_user.role != "QC":
-                return []
-
-            assigned_ids = {
-                project.id for project in qc_user.assigned_projects
-            }
-            if qc_user.assigned_project_id:
-                assigned_ids.add(qc_user.assigned_project_id)
-
-            if roster.project_id not in assigned_ids:
-                return []
-            return get_qc_shared_rosters(qc_user)
-
-        # Admin may maintain a legacy, not-yet-linked roster row by itself.
-        # Never guess which QC account owns it.
+    target_name = normalize_text(roster.qc_name)
+    if not target_name:
         return [roster]
 
-    return []
+    return [
+        item for item in Roster.query.filter(
+            Roster.project_id.in_(allowed_ids)
+        ).all()
+        if normalize_text(item.qc_name) == target_name
+    ]
 
 # ---------------------------------------------------------
 # PROJECT VALIDATION
@@ -928,30 +911,26 @@ def dashboard():
     )
 
     # -----------------------------------------------------
-    # GROUP ATTENDANCE BY QC ACCOUNT
-    # ONE CARD PER QC
+    # GROUP ATTENDANCE BY QC NAME WITHIN AUTHORIZED PROJECTS
     # -----------------------------------------------------
 
     grouped_rosters = {}
+    actor_allowed_ids = set(allowed_project_ids())
 
     for person in selected_rosters:
-        qc_user = (
-            db.session.get(User, person.qc_user_id)
-            if person.qc_user_id else None
-        )
-
-        if qc_user and qc_user.role == "QC":
-            group_key = f"user:{qc_user.id}"
-            shared_rosters = get_qc_shared_rosters(qc_user)
-            if not shared_rosters:
-                shared_rosters = [person]
-        else:
-            # Unlinked legacy roster entries remain separate until Admin maps
-            # them. This prevents accidentally combining different people.
-            group_key = f"roster:{person.id}"
-            shared_rosters = [person]
+        name_key = normalize_text(person.qc_name) or f"roster:{person.id}"
+        group_key = f"name:{name_key}"
 
         if group_key not in grouped_rosters:
+            shared_rosters = [
+                item for item in Roster.query.filter(
+                    Roster.project_id.in_(actor_allowed_ids)
+                ).all()
+                if normalize_text(item.qc_name) == name_key
+            ]
+            if not shared_rosters:
+                shared_rosters = [person]
+
             grouped_rosters[group_key] = {
                 "qc_name": person.qc_name,
                 "roster": person,
@@ -969,7 +948,6 @@ def dashboard():
         if person.project_id in selected_project_ids:
             group["roster"] = person
             group["roster_id"] = person.id
-            # Prefer the label on the currently selected project.
             group["qc_name"] = person.qc_name
 
     # -----------------------------------------------------
@@ -3485,94 +3463,36 @@ def delete_user(user_id):
 @login_required
 @admin_required
 def roster_admin():
-    qc_accounts = User.query.filter_by(
-        role="QC", active=True
-    ).order_by(User.full_name).all()
-
     if request.method == "POST":
         project_id = request.form.get("project_id", type=int)
-        qc_user_id = request.form.get("qc_user_id", type=int)
         name = " ".join(request.form.get("qc_name", "").split())
+        project = db.session.get(Project, project_id) if project_id else None
 
-        project = db.session.get(Project, project_id)
-        qc_user = db.session.get(User, qc_user_id) if qc_user_id else None
-
-        # Backward compatibility with the existing roster form: only infer an
-        # account when the typed name exactly matches one active QC account
-        # AND that account is assigned to the selected project. Ambiguous or
-        # differently formatted names must be selected explicitly by account ID.
-        if not qc_user and project and name:
-            exact_candidates = []
-            for candidate in User.query.filter_by(role="QC", active=True).all():
-                candidate_projects = {p.id for p in candidate.assigned_projects}
-                if candidate.assigned_project_id:
-                    candidate_projects.add(candidate.assigned_project_id)
-                if (
-                    project_id in candidate_projects
-                    and normalize_text(candidate.full_name) == normalize_text(name)
-                ):
-                    exact_candidates.append(candidate)
-            if len(exact_candidates) == 1:
-                qc_user = exact_candidates[0]
-
-        if not project or not name or not qc_user or qc_user.role != "QC" or not qc_user.active:
-            flash("Choose an active QC account assigned to this project. Update roster.html to include the QC Account selector when names differ.", "error")
+        if not project or not name:
+            flash("Please select a project and enter a QC name.", "error")
             return redirect(url_for("roster_admin"))
 
-        assigned_ids = {p.id for p in qc_user.assigned_projects}
-        if qc_user.assigned_project_id:
-            assigned_ids.add(qc_user.assigned_project_id)
-
-        if project_id not in assigned_ids:
-            flash("The selected QC account is not assigned to this project.", "error")
-            return redirect(url_for("roster_admin"))
-
-        existing = Roster.query.filter_by(
-            project_id=project_id,
-            qc_user_id=qc_user.id
-        ).first()
-
-        # For a legacy unlinked row, only link it when Admin explicitly chose
-        # the account and the display name matches exactly in this project.
-        if not existing:
-            legacy_candidates = Roster.query.filter_by(
-                project_id=project_id,
-                qc_user_id=None
-            ).all()
-            existing = next(
-                (r for r in legacy_candidates
-                 if normalize_text(r.qc_name) == normalize_text(name)),
-                None
-            )
+        existing = Roster.query.filter_by(project_id=project_id).all()
+        existing = next(
+            (item for item in existing
+             if normalize_text(item.qc_name) == normalize_text(name)),
+            None
+        )
 
         if existing:
-            existing.qc_user_id = qc_user.id
             existing.active = True
-            # Preserve the existing roster label and all linked history.
-            audit(
-                "ROSTER_LINK_OR_REACTIVATE",
-                f"Roster ID {existing.id} | {existing.qc_name} | "
-                f"QC Account: {qc_user.username} (ID {qc_user.id}) | "
-                f"Project: {project.name}"
-            )
-            db.session.commit()
-            flash(f"{existing.qc_name} linked to {qc_user.full_name} in {project.name}.", "success")
+            flash(f"{existing.qc_name} is already in {project.name}; roster entry reactivated.", "success")
+            audit("ROSTER_REACTIVATE", f"{existing.qc_name} | Project: {project.name}")
         else:
-            item = Roster(
+            db.session.add(Roster(
                 project_id=project_id,
                 qc_name=name,
-                qc_user_id=qc_user.id,
                 active=True
-            )
-            db.session.add(item)
-            audit(
-                "ROSTER_ADD",
-                f"{name} | QC Account: {qc_user.username} (ID {qc_user.id}) | "
-                f"Project: {project.name}"
-            )
-            db.session.commit()
-            flash(f"{name} added to {project.name} and linked to {qc_user.full_name}.", "success")
+            ))
+            flash(f"{name} added to {project.name}.", "success")
+            audit("ROSTER_ADD", f"{name} | Project: {project.name}")
 
+        db.session.commit()
         return redirect(url_for("roster_admin"))
 
     all_rosters = (
@@ -3584,17 +3504,10 @@ def roster_admin():
 
     grouped = {}
     for item in all_rosters:
-        # Group linked entries by account ID; unlinked rows stay separate.
-        key = (
-            f"user:{item.qc_user_id}"
-            if item.qc_user_id
-            else f"roster:{item.id}"
-        )
+        key = normalize_text(item.qc_name) or f"roster:{item.id}"
         if key not in grouped:
             grouped[key] = {
                 "qc_name": item.qc_name,
-                "qc_user_id": item.qc_user_id,
-                "qc_account_name": item.qc_user.full_name if item.qc_user else "UNLINKED",
                 "projects": [],
                 "project_ids": [],
                 "roster_ids": []
@@ -3606,86 +3519,25 @@ def roster_admin():
 
     roster = sorted(grouped.values(), key=lambda item: item["qc_name"].casefold())
 
-    # Unlinked entries are passed separately so the template can show a
-    # mapping control for every legacy roster row.
-    unlinked_rosters = Roster.query.filter(
-        Roster.qc_user_id.is_(None)
-    ).join(Project).order_by(Project.name, Roster.qc_name).all()
-
     return render_template(
         "roster.html",
         projects=Project.query.order_by(Project.name).all(),
-        roster=roster,
-        qc_accounts=qc_accounts,
-        unlinked_rosters=unlinked_rosters
+        roster=roster
     )
-
-
-@app.post("/admin/roster/link")
-@login_required
-@admin_required
-def link_roster_to_qc():
-    roster_id = request.form.get("roster_id", type=int)
-    qc_user_id = request.form.get("qc_user_id", type=int)
-    roster = db.session.get(Roster, roster_id) if roster_id else None
-    qc_user = db.session.get(User, qc_user_id) if qc_user_id else None
-
-    if not roster or not qc_user or qc_user.role != "QC" or not qc_user.active:
-        abort(400)
-
-    assigned_ids = {p.id for p in qc_user.assigned_projects}
-    if qc_user.assigned_project_id:
-        assigned_ids.add(qc_user.assigned_project_id)
-
-    if roster.project_id not in assigned_ids:
-        flash("This QC account is not assigned to the roster's project.", "error")
-        return redirect(url_for("roster_admin"))
-
-    duplicate = Roster.query.filter(
-        Roster.project_id == roster.project_id,
-        Roster.qc_user_id == qc_user.id,
-        Roster.id != roster.id
-    ).first()
-    if duplicate:
-        flash("This QC account is already linked to a roster entry in this project.", "error")
-        return redirect(url_for("roster_admin"))
-
-    old_user_id = roster.qc_user_id
-    roster.qc_user_id = qc_user.id
-    audit(
-        "ROSTER_IDENTITY_LINK",
-        f"Roster ID {roster.id} | {roster.qc_name} | "
-        f"Old QC User ID: {old_user_id} | New QC: {qc_user.username} "
-        f"(ID {qc_user.id}) | Project ID: {roster.project_id}"
-    )
-    db.session.commit()
-    flash(f"Roster {roster.qc_name} linked to {qc_user.full_name}.", "success")
-    return redirect(url_for("roster_admin"))
 
 
 @app.post("/admin/roster/delete")
 @login_required
 @admin_required
 def delete_roster_qc():
-    qc_user_id = request.form.get("qc_user_id", type=int)
-    qc_name = request.form.get("qc_name", "").strip()
-
-    if qc_user_id:
-        matching_rosters = Roster.query.filter(
-            Roster.qc_user_id == qc_user_id,
-            Roster.active.is_(True)
-        ).all()
-        label_user = db.session.get(User, qc_user_id)
-        label = label_user.full_name if label_user else qc_name or str(qc_user_id)
-    elif qc_name:
-        # Backward compatibility for the current roster.html delete form.
-        matching_rosters = [
-            r for r in Roster.query.filter(Roster.active.is_(True)).all()
-            if r.qc_user_id is None and normalize_text(r.qc_name) == normalize_text(qc_name)
-        ]
-        label = qc_name
-    else:
+    qc_name = " ".join(request.form.get("qc_name", "").split())
+    if not qc_name:
         abort(400)
+
+    matching_rosters = [
+        item for item in Roster.query.filter(Roster.active.is_(True)).all()
+        if normalize_text(item.qc_name) == normalize_text(qc_name)
+    ]
 
     if not matching_rosters:
         flash("Active QC roster entry not found.", "error")
@@ -3696,12 +3548,16 @@ def delete_roster_qc():
 
     audit(
         "ROSTER_DELETE",
-        f"Removed QC from active roster: {label} | "
+        f"Removed QC from active roster: {qc_name} | "
         f"Project assignments: {len(matching_rosters)} | "
-        "Historical Attendance, Cut-Time, Performance and OT records retained."
+        "Historical Attendance and Cut-Time records retained."
     )
     db.session.commit()
-    flash(f"{label} has been removed from the active QC roster. Historical records were retained.", "success")
+    flash(
+        f"{qc_name} has been removed from the active QC roster. "
+        "Historical records were retained.",
+        "success"
+    )
     return redirect(url_for("roster_admin"))
 
 
