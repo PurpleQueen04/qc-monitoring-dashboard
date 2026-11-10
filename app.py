@@ -622,6 +622,7 @@ def initial_admin():
             <div class="container">
                 <h2>Create First Admin Account</h2>
                 <form method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <label>Setup Key</label>
                     <input type="password" name="setup_key" required>
 
