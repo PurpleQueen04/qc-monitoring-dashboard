@@ -1,3 +1,4 @@
+
 {% extends "base.html" %}
 {% block body %}
 
@@ -9,7 +10,16 @@
         </div>
     </div>
 
+    <!-- ADD PROJECT -->
+
     <form method="post" class="upload">
+
+        <input
+            type="hidden"
+            name="csrf_token"
+            value="{{ csrf_token() }}"
+        >
+
         <input
             type="text"
             name="name"
@@ -17,6 +27,7 @@
             required
             maxlength="120"
         >
+
         <button class="small">Add Project</button>
     </form>
 </section>
@@ -39,21 +50,31 @@
                     <td>{{ p.name|upper }}</td>
 
                     <td style="white-space:nowrap;">
+
                         <a href="{{ url_for('edit_project', project_id=p.id) }}"
                            class="btn-small btn-edit">
                             EDIT
                         </a>
+
+                        <!-- DELETE PROJECT -->
 
                         <form method="POST"
                               action="{{ url_for('delete_project', project_id=p.id) }}"
                               style="display:inline;"
                               onsubmit="return confirm('Are you sure you want to delete project {{ p.name }}?');">
 
+                            <input
+                                type="hidden"
+                                name="csrf_token"
+                                value="{{ csrf_token() }}"
+                            >
+
                             <button type="submit"
                                     class="btn-small btn-delete">
                                 DELETE
                             </button>
                         </form>
+
                     </td>
                 </tr>
 
