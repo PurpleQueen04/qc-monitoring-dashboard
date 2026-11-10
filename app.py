@@ -1189,6 +1189,8 @@ def update_attendance(roster_id):
     return dashboard_redirect(work_date)
 
 
+
+
 # =========================================================
 # CUT-TIME
 # =========================================================
@@ -1198,7 +1200,9 @@ def update_attendance(roster_id):
 def add_cut_time(roster_id):
     roster = db.session.get(Roster, roster_id)
 
-    if not roster or roster.project_id not in allowed_project_ids():
+    allowed_ids = set(allowed_project_ids())
+
+    if not roster or roster.project_id not in allowed_ids:
         abort(403)
 
     # Do not allow adding cut-time from an inactive roster.
@@ -1217,7 +1221,7 @@ def add_cut_time(roster_id):
     except (ValueError, TypeError):
         abort(400)
 
-    if any(pid not in allowed_project_ids() for pid in selected_ids):
+    if any(pid not in allowed_ids for pid in selected_ids):
         abort(403)
 
     if roster.project_id not in selected_ids:
@@ -1229,7 +1233,9 @@ def add_cut_time(roster_id):
         if work_date:
             redirect_args["date"] = work_date.isoformat()
 
-        return redirect(url_for("dashboard", **redirect_args))
+        return redirect(
+            url_for("dashboard", **redirect_args)
+        )
 
     try:
         work_date = date.fromisoformat(
@@ -1239,35 +1245,48 @@ def add_cut_time(roster_id):
         flash("Invalid cut-time date.", "error")
         return dashboard_redirect()
 
-    # Resolve shared QC rosters before saving anything.
+    # Resolve shared QC rosters.
     shared_rosters = get_qc_shared_rosters(roster.qc_name)
 
-if not shared_rosters:
-    app.logger.error(
-        "ATTENDANCE 403: No shared rosters found | "
-        "QC Name: %s | Roster ID: %s | Project ID: %s | "
-        "Actor: %s | Allowed Projects: %s",
-        roster.qc_name,
-        roster.id,
-        roster.project_id,
-        current_user().username,
-        allowed_project_ids()
-    )
-    abort(403)
+    if not shared_rosters:
+        app.logger.error(
+            "CUT-TIME 403: No shared rosters found | "
+            "QC Name: %s | Roster ID: %s | Project ID: %s | "
+            "Actor: %s | Allowed Projects: %s",
+            roster.qc_name,
+            roster.id,
+            roster.project_id,
+            current_user().username,
+            sorted(allowed_ids)
+        )
+        abort(403)
 
-shared_roster_ids = {
-    item.id for item in shared_rosters
-}
+    shared_roster_ids = {
+        item.id for item in shared_rosters
+    }
 
-if roster.id not in shared_roster_ids:
-    app.logger.error(
-        "ATTENDANCE 403: Source roster missing from shared rosters | "
-        "QC Name: %s | Roster ID: %s | Shared IDs: %s",
-        roster.qc_name,
-        roster.id,
-        sorted(shared_roster_ids)
-    )
-    abort(403)
+    if roster.id not in shared_roster_ids:
+        app.logger.error(
+            "CUT-TIME 403: Source roster missing | "
+            "QC Name: %s | Roster ID: %s | Shared IDs: %s",
+            roster.qc_name,
+            roster.id,
+            sorted(shared_roster_ids)
+        )
+        abort(403)
+
+    # Only active roster entries receive new cut-time records.
+    active_shared_rosters = [
+        item for item in shared_rosters
+        if item.active
+    ]
+
+    if not active_shared_rosters:
+        flash(
+            "No active roster entries found for this QC.",
+            "error"
+        )
+        return dashboard_redirect(work_date)
 
     out_s = request.form.get("time_out", "").strip()
     in_s = request.form.get("time_in", "").strip()
@@ -1295,14 +1314,12 @@ if roster.id not in shared_roster_ids:
     in_s = t2.strftime("%H:%M")
 
     try:
-        # Use the source project's attendance as the default
-        # when another project's attendance record is missing.
         source_attendance = Attendance.query.filter_by(
             roster_id=roster.id,
             work_date=work_date
         ).first()
 
-        # Add the same cut-time session across assigned projects.
+        # Create cut-time records across all assigned projects.
         for shared_roster in active_shared_rosters:
 
             attendance = Attendance.query.filter_by(
@@ -1354,11 +1371,16 @@ if roster.id not in shared_roster_ids:
 
     except Exception:
         db.session.rollback()
-        app.logger.exception("Failed to save shared cut-time.")
+
+        app.logger.exception(
+            "Failed to save shared cut-time."
+        )
+
         flash(
             "Unable to save cut-time. No project records were changed.",
             "error"
         )
+
         return dashboard_redirect(work_date)
 
     flash(
@@ -1367,10 +1389,6 @@ if roster.id not in shared_roster_ids:
     )
 
     return dashboard_redirect(work_date)
-
-
-
-
 
 
 
