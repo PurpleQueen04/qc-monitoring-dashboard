@@ -2362,8 +2362,9 @@ def parse_export_date(value):
         abort(400, description="Invalid export date.")
 
 
+
 # ---------------------------------------------------------
-# EXPORT QC PERFORMANCE - ALL PROJECTS / ALL DATES
+# EXPORT QC PERFORMANCE - DATE FILTER
 # ---------------------------------------------------------
 
 @app.get("/export/performance")
@@ -2371,19 +2372,35 @@ def parse_export_date(value):
 def export_performance():
     project_ids = get_export_project_ids()
 
-    records = (
+    date_from = parse_export_date(request.args.get("date_from"))
+    date_to = parse_export_date(request.args.get("date_to"))
+
+    if date_from and date_to and date_from > date_to:
+        abort(400, description="From Date cannot be later than To Date.")
+
+    records_query = (
         db.session.query(Performance, Project.name)
         .join(Project, Performance.project_id == Project.id)
         .filter(Performance.project_id.in_(project_ids))
-        .order_by(
-            Project.name,
-            Performance.work_date,
-            Performance.qc_name,
-            Performance.qc_assigned,
-            Performance.id
-        )
-        .all()
     )
+
+    if date_from:
+        records_query = records_query.filter(
+            Performance.work_date >= date_from
+        )
+
+    if date_to:
+        records_query = records_query.filter(
+            Performance.work_date <= date_to
+        )
+
+    records = records_query.order_by(
+        Project.name,
+        Performance.work_date,
+        Performance.qc_name,
+        Performance.qc_assigned,
+        Performance.id
+    ).all()
 
     rows = []
 
@@ -2428,8 +2445,9 @@ def export_performance():
     )
 
 
+
 # ---------------------------------------------------------
-# EXPORT ATTENDANCE - ALL PROJECTS / ALL DATES
+# EXPORT ATTENDANCE - DATE FILTER
 # ---------------------------------------------------------
 
 @app.get("/export/attendance")
@@ -2437,26 +2455,52 @@ def export_performance():
 def export_attendance():
     project_ids = get_export_project_ids()
 
-    attendance_records = (
+    date_from = parse_export_date(request.args.get("date_from"))
+    date_to = parse_export_date(request.args.get("date_to"))
+
+    if date_from and date_to and date_from > date_to:
+        abort(400, description="From Date cannot be later than To Date.")
+
+    attendance_query = (
         db.session.query(Attendance, Roster, Project.name)
         .join(Roster, Attendance.roster_id == Roster.id)
         .join(Project, Attendance.project_id == Project.id)
         .filter(Attendance.project_id.in_(project_ids))
-        .order_by(
-            Project.name,
-            Attendance.work_date,
-            Roster.qc_name
-        )
-        .all()
     )
 
-    cut_times = (
-        db.session.query(CutTime, Attendance.id)
-        .join(Attendance, CutTime.attendance_id == Attendance.id)
-        .filter(Attendance.project_id.in_(project_ids))
-        .order_by(CutTime.id)
-        .all()
-    )
+    if date_from:
+        attendance_query = attendance_query.filter(
+            Attendance.work_date >= date_from
+        )
+
+    if date_to:
+        attendance_query = attendance_query.filter(
+            Attendance.work_date <= date_to
+        )
+
+    attendance_records = attendance_query.order_by(
+        Project.name,
+        Attendance.work_date,
+        Roster.qc_name
+    ).all()
+
+    # Get only Cut-Time records belonging to
+    # the attendance records included in this export.
+    attendance_ids = [
+        attendance.id
+        for attendance, roster, project_name in attendance_records
+    ]
+
+    cut_times = []
+
+    if attendance_ids:
+        cut_time_query = (
+            db.session.query(CutTime, Attendance.id)
+            .join(Attendance, CutTime.attendance_id == Attendance.id)
+            .filter(Attendance.id.in_(attendance_ids))
+        )
+
+        cut_times = cut_time_query.order_by(CutTime.id).all()
 
     cut_time_by_attendance = {}
 
@@ -2508,8 +2552,10 @@ def export_attendance():
     )
 
 
+
+
 # ---------------------------------------------------------
-# EXPORT OVERTIME
+# EXPORT OVERTIME - DATE FILTER
 # ---------------------------------------------------------
 
 @app.get("/export/overtime")
@@ -2518,9 +2564,17 @@ def export_overtime():
     project_ids = get_export_project_ids()
 
     selected_qc = request.args.get("qc_name", "").strip()
-    selected_date = parse_export_date(
-        request.args.get("ot_date")
+
+    date_from = parse_export_date(
+        request.args.get("date_from")
     )
+
+    date_to = parse_export_date(
+        request.args.get("date_to")
+    )
+
+    if date_from and date_to and date_from > date_to:
+        abort(400, description="From Date cannot be later than To Date.")
 
     query = (
         db.session.query(OTRecord, Project.name, User.full_name)
@@ -2532,8 +2586,15 @@ def export_overtime():
     if selected_qc:
         query = query.filter(OTRecord.qc_name == selected_qc)
 
-    if selected_date:
-        query = query.filter(OTRecord.ot_date == selected_date)
+    if date_from:
+        query = query.filter(
+            OTRecord.ot_date >= date_from
+        )
+
+    if date_to:
+        query = query.filter(
+            OTRecord.ot_date <= date_to
+        )
 
     records = query.order_by(
         Project.name,
