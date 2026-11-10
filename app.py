@@ -138,13 +138,8 @@ class Performance(db.Model):
     qc_assigned = db.Column(db.String(255))
     remarks = db.Column(db.Text)
 
-    __table_args__ = (
-        db.UniqueConstraint(
-            "project_id",
-            "qc_name",
-            "work_date"
-        ),
-    )
+    # No unique constraint on QC NAME + DATE.
+    # Multiple performance rows are allowed.
 
 
 class Attendance(db.Model):
@@ -767,7 +762,9 @@ def dashboard():
             Performance.work_date == day
         ).order_by(
             Performance.project_id,
-            Performance.qc_name
+            Performance.qc_name,
+            Performance.qc_assigned,
+            Performance.id
         ).all()
 
         selected_rosters = Roster.query.filter(
@@ -1414,10 +1411,10 @@ def add_cut_time(roster_id):
 
 
 
+
 # =========================================================
 # CSV / ODS PERFORMANCE UPLOAD
 # =========================================================
-
 
 @app.post("/upload")
 @login_required
@@ -1459,7 +1456,9 @@ def upload_csv():
     if len(selected_projects) != len(selected_ids):
         abort(404)
 
-    projects_by_id = {p.id: p for p in selected_projects}
+    projects_by_id = {
+        p.id: p for p in selected_projects
+    }
 
     f = request.files.get("file")
 
@@ -1547,7 +1546,10 @@ def upload_csv():
             )
 
         # Multiple projects require a PROJECT column.
-        if len(selected_ids) > 1 and "PROJECT" not in dataframe.columns:
+        if (
+            len(selected_ids) > 1
+            and "PROJECT" not in dataframe.columns
+        ):
             raise ValueError(
                 "The PROJECT column is required when uploading "
                 "to multiple projects. Please include the exact "
@@ -1564,6 +1566,17 @@ def upload_csv():
         created_roster = 0
         skipped_rows = 0
         imported_by_project = {}
+
+        # Cache existing performance records during this upload.
+        performance_cache = {}
+
+        # Track repeated occurrences of the same QC assignment
+        # within the uploaded file.
+        performance_occurrences = {}
+
+        has_assigned_column = (
+            "QC ASSIGNED" in dataframe.columns
+        )
 
         for row_number, (_, record) in enumerate(
             dataframe.iterrows(),
@@ -1625,6 +1638,7 @@ def upload_csv():
             else:
                 destination_project = selected_projects[0]
 
+            # Validate STATUS.
             if "STATUS" in dataframe.columns:
                 status_value = record.get("STATUS")
 
@@ -1633,13 +1647,17 @@ def upload_csv():
                     if pd.notna(status_value) else ""
                 )
 
-                if status and status not in ("PRESENT", "ABSENT"):
+                if status and status not in (
+                    "PRESENT",
+                    "ABSENT"
+                ):
                     raise ValueError(
                         f"Invalid STATUS on row {row_number} "
                         f"for {qc_name}. "
                         "Allowed values are PRESENT or ABSENT."
                     )
 
+            # Validate DATE.
             try:
                 d = parse_work_date(record.get("DATE"))
             except ValueError as exc:
@@ -1655,7 +1673,9 @@ def upload_csv():
                     str(manhours_value).strip()
                     if pd.notna(manhours_value) else ""
                 )
+
                 mh = float(mh_text) if mh_text else None
+
             except (ValueError, TypeError):
                 raise ValueError(
                     f"Invalid MANHOURS value on row "
@@ -1670,7 +1690,9 @@ def upload_csv():
                     str(workload_value).strip()
                     if pd.notna(workload_value) else ""
                 )
+
                 wl = float(wl_text) if wl_text else 0.0
+
             except (ValueError, TypeError):
                 raise ValueError(
                     f"Invalid WORKLOAD value on row "
@@ -1705,33 +1727,117 @@ def upload_csv():
                 if pd.notna(remarks_value) else ""
             )
 
-            # Find existing performance record using the
-            # destination project, QC name, and work date.
-            item = Performance.query.filter_by(
-                project_id=destination_project.id,
-                qc_name=qc_name,
-                work_date=d
-            ).first()
+            # -------------------------------------------------
+            # FIND OR CREATE PERFORMANCE RECORD
+            # -------------------------------------------------
 
-            if not item:
-                item = Performance(
-                    project_id=destination_project.id,
-                    qc_name=qc_name,
-                    work_date=d
+            # Base identity: project + QC name + work date.
+            base_key = (
+                destination_project.id,
+                normalize_text(qc_name),
+                d
+            )
+
+            # Load existing records for this project/date once.
+            if base_key not in performance_cache:
+                performance_cache[base_key] = (
+                    Performance.query
+                    .filter_by(
+                        project_id=destination_project.id,
+                        work_date=d
+                    )
+                    .order_by(Performance.id)
+                    .all()
                 )
-                db.session.add(item)
 
+            # Find existing records for this QC.
+            matching_records = [
+                existing
+                for existing in performance_cache[base_key]
+                if normalize_text(existing.qc_name)
+                == normalize_text(qc_name)
+            ]
+
+            if has_assigned_column:
+
+                # Match by QC ASSIGNED as well.
+                assignment_key = normalize_text(
+                    qc_assigned or ""
+                )
+
+                matching_records = [
+                    existing
+                    for existing in matching_records
+                    if normalize_text(
+                        existing.qc_assigned or ""
+                    ) == assignment_key
+                ]
+
+                # Track each occurrence of the same assignment
+                # in the uploaded file.
+                occurrence_key = (
+                    base_key + (assignment_key,)
+                )
+
+                occurrence_index = (
+                    performance_occurrences.get(
+                        occurrence_key, 0
+                    )
+                )
+
+                performance_occurrences[occurrence_key] = (
+                    occurrence_index + 1
+                )
+
+                if occurrence_index < len(matching_records):
+
+                    # Update the corresponding existing record.
+                    item = matching_records[occurrence_index]
+
+                else:
+
+                    # Create a separate record.
+                    item = Performance(
+                        project_id=destination_project.id,
+                        qc_name=qc_name,
+                        work_date=d
+                    )
+
+                    db.session.add(item)
+                    performance_cache[base_key].append(item)
+
+            else:
+
+                # Preserve the previous behavior when the file
+                # does not contain a QC ASSIGNED column.
+                if matching_records:
+                    item = matching_records[0]
+
+                else:
+                    item = Performance(
+                        project_id=destination_project.id,
+                        qc_name=qc_name,
+                        work_date=d
+                    )
+
+                    db.session.add(item)
+                    performance_cache[base_key].append(item)
+
+            # Update performance values.
             item.manhours = mh
             item.workload = wl
 
             # Only update optional fields if their columns exist.
-            if "QC ASSIGNED" in dataframe.columns:
+            if has_assigned_column:
                 item.qc_assigned = qc_assigned or None
 
             if "REMARKS" in dataframe.columns:
                 item.remarks = remarks or None
 
-            # Create roster entry if it does not exist.
+            # -------------------------------------------------
+            # CREATE ROSTER ENTRY IF MISSING
+            # -------------------------------------------------
+
             roster_item = Roster.query.filter_by(
                 project_id=destination_project.id,
                 qc_name=qc_name
@@ -1744,23 +1850,33 @@ def upload_csv():
                         qc_name=qc_name
                     )
                 )
+
                 created_roster += 1
 
             count += 1
 
             imported_by_project[destination_project.name] = (
-                imported_by_project.get(destination_project.name, 0) + 1
+                imported_by_project.get(
+                    destination_project.name, 0
+                ) + 1
             )
+
+        # -----------------------------------------------------
+        # AUDIT LOG
+        # -----------------------------------------------------
 
         project_summary = "; ".join(
             f"{name}: {rows} rows"
-            for name, rows in sorted(imported_by_project.items())
+            for name, rows in sorted(
+                imported_by_project.items()
+            )
         )
 
         audit(
             "PERFORMANCE_IMPORT",
             f"{filename} | {project_summary} | "
-            f"{count} performance rows (upsert) | "
+            f"{count} performance rows (upsert by QC, date, "
+            f"and QC assigned) | "
             f"{created_roster} roster entries created | "
             f"{skipped_rows} blank QC rows skipped"
         )
@@ -1778,7 +1894,10 @@ def upload_csv():
 
     except Exception as e:
         db.session.rollback()
-        app.logger.exception("Performance file import failed")
+
+        app.logger.exception(
+            "Performance file import failed"
+        )
 
         flash(
             f"Performance upload failed: {e}",
@@ -1789,6 +1908,7 @@ def upload_csv():
         "dashboard",
         project_ids=selected_ids
     ))
+
 
 
 # =========================================================
@@ -1921,20 +2041,30 @@ def edit_performance(performance_id):
                 performance_id,
                 request
             )
+        # Prevent duplicate records with the same
+        # project + QC name + date + QC assigned.
 
-        # Prevent duplicate records under the existing
-        # project + QC name + date unique constraint.
-        duplicate = Performance.query.filter(
+        duplicates = Performance.query.filter(
             Performance.project_id == record.project_id,
-            Performance.qc_name == qc_name,
             Performance.work_date == work_date,
             Performance.id != record.id
-        ).first()
+        ).all()
+
+        duplicate = next(
+            (
+                existing for existing in duplicates
+                if normalize_text(existing.qc_name)
+                == normalize_text(qc_name)
+                and normalize_text(existing.qc_assigned or "")
+                == normalize_text(qc_assigned or "")
+            ),
+            None
+        )
 
         if duplicate:
             flash(
                 "A performance record already exists for this "
-                "QC, project, and date. Please check the existing record.",
+                "QC, project, date, and QC assigned value.",
                 "error"
             )
             return return_to_dashboard_edit(
@@ -1942,6 +2072,7 @@ def edit_performance(performance_id):
                 request
             )
 
+        
         old_details = (
             f"QC: {record.qc_name} | "
             f"Date: {record.work_date} | "
@@ -2246,7 +2377,9 @@ def export_performance():
         .order_by(
             Project.name,
             Performance.work_date,
-            Performance.qc_name
+            Performance.qc_name,
+            Performance.qc_assigned,
+            Performance.id
         )
         .all()
     )
