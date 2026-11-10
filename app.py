@@ -989,9 +989,27 @@ def dashboard():
 def update_attendance(roster_id):
     roster = db.session.get(Roster, roster_id)
 
-    if not roster or roster.project_id not in allowed_project_ids():
+    allowed_ids = set(allowed_project_ids())
+
+    # Validate roster and project access.
+    if not roster:
+        app.logger.error(
+            "ATTENDANCE 403: Roster not found | Roster ID: %s",
+            roster_id
+        )
         abort(403)
 
+    if roster.project_id not in allowed_ids:
+        app.logger.error(
+            "ATTENDANCE 403: Unauthorized roster project | "
+            "Roster ID: %s | Project ID: %s | Allowed: %s",
+            roster.id,
+            roster.project_id,
+            sorted(allowed_ids)
+        )
+        abort(403)
+
+    # Get selected projects from the form.
     selected_ids = request.form.getlist("project_ids")
 
     if not selected_ids:
@@ -1002,22 +1020,37 @@ def update_attendance(roster_id):
             int(pid) for pid in selected_ids
         ))
     except (ValueError, TypeError):
+        app.logger.error(
+            "ATTENDANCE 400: Invalid project IDs | Submitted: %s",
+            request.form.getlist("project_ids")
+        )
         abort(400)
 
-    if any(pid not in allowed_project_ids() for pid in selected_ids):
+    if any(pid not in allowed_ids for pid in selected_ids):
+        app.logger.error(
+            "ATTENDANCE 403: Selected unauthorized projects | "
+            "Selected: %s | Allowed: %s",
+            selected_ids,
+            sorted(allowed_ids)
+        )
         abort(403)
 
     if roster.project_id not in selected_ids:
         selected_ids.append(roster.project_id)
 
     def dashboard_redirect(work_date=None):
-        redirect_args = {"project_ids": selected_ids}
+        redirect_args = {
+            "project_ids": selected_ids
+        }
 
         if work_date:
             redirect_args["date"] = work_date.isoformat()
 
-        return redirect(url_for("dashboard", **redirect_args))
+        return redirect(
+            url_for("dashboard", **redirect_args)
+        )
 
+    # Validate attendance date.
     try:
         work_date = date.fromisoformat(
             request.form.get("work_date", "")
@@ -1026,6 +1059,7 @@ def update_attendance(roster_id):
         flash("Invalid attendance date.", "error")
         return dashboard_redirect()
 
+    # Validate attendance status.
     status = request.form.get(
         "status", ""
     ).strip().upper()
@@ -1040,6 +1074,7 @@ def update_attendance(roster_id):
     if status not in allowed_statuses:
         abort(400)
 
+    # Validate leave type.
     leave_type = None
 
     if status == "LEAVE":
@@ -1052,29 +1087,63 @@ def update_attendance(roster_id):
             "SICK",
             "MATERNITY"
         ):
-            flash("Please select a valid Leave Type.", "error")
+            flash(
+                "Please select a valid Leave Type.",
+                "error"
+            )
             return dashboard_redirect(work_date)
 
+    # Validate undertime.
     time_left = request.form.get(
         "time_left", ""
     ).strip() or None
 
     if status == "UNDERTIME" and not time_left:
-        flash("Time Left is required for UNDERTIME.", "error")
+        flash(
+            "Time Left is required for UNDERTIME.",
+            "error"
+        )
         return dashboard_redirect(work_date)
 
     if status != "UNDERTIME":
         time_left = None
 
-    # Get this QC's roster entries across all assigned projects.
-    shared_rosters = get_qc_shared_rosters(roster.qc_name)
+    # Get this QC's roster entries across assigned projects.
+    shared_rosters = get_qc_shared_rosters(
+        roster.qc_name
+    )
 
-    if not shared_rosters or roster.id not in {
+    if not shared_rosters:
+        app.logger.error(
+            "ATTENDANCE 403: No shared rosters found | "
+            "QC Name: %s | Roster ID: %s | Project ID: %s | "
+            "User: %s | Allowed Projects: %s",
+            roster.qc_name,
+            roster.id,
+            roster.project_id,
+            current_user().username,
+            sorted(allowed_ids)
+        )
+        abort(403)
+
+    shared_roster_ids = {
         item.id for item in shared_rosters
-    }:
+    }
+
+    if roster.id not in shared_roster_ids:
+        app.logger.error(
+            "ATTENDANCE 403: Source roster missing from "
+            "shared rosters | QC Name: %s | Roster ID: %s | "
+            "Shared Roster IDs: %s",
+            roster.qc_name,
+            roster.id,
+            sorted(shared_roster_ids)
+        )
         abort(403)
 
     # Update or create attendance for every assigned project.
+    updated_count = 0
+
     for shared_roster in shared_rosters:
 
         attendance = Attendance.query.filter_by(
@@ -1100,19 +1169,24 @@ def update_attendance(roster_id):
         attendance.time_left = time_left
         attendance.updated_by = current_user().id
 
+        updated_count += 1
+
+    # Record audit log.
     audit(
         "ATTENDANCE_UPDATE",
         f"{roster.qc_name} | {work_date} | "
         f"{status} | Leave Type: {leave_type or 'N/A'} | "
-        f"Shared across assigned projects"
+        f"Updated roster records: {updated_count}"
     )
 
     db.session.commit()
 
-    flash("Attendance saved across assigned projects.", "success")
+    flash(
+        "Attendance saved across assigned projects.",
+        "success"
+    )
 
     return dashboard_redirect(work_date)
-
 
 
 # =========================================================
