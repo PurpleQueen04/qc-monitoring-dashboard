@@ -246,6 +246,7 @@ with app.app_context():
         app.logger.exception("Database initialization failed.")
         raise
 
+
 # =========================================================
 # HELPER FUNCTIONS
 # =========================================================
@@ -295,6 +296,53 @@ def admin_required(fn):
 
     return wrapper
 
+
+# ---------------------------------------------------------
+# TEXT NORMALIZATION
+# ---------------------------------------------------------
+
+def normalize_text(value):
+    """Normalize text to avoid whitespace and case mismatches."""
+    value = unicodedata.normalize("NFKC", str(value or ""))
+    return " ".join(value.split()).casefold()
+
+
+def canonical_qc_name(value):
+    """
+    Convert both name formats into FIRST NAME LAST NAME.
+
+    Example:
+    DE VEYRA, VALEN -> VALEN DE VEYRA
+    VALEN DE VEYRA  -> VALEN DE VEYRA
+    """
+    if not value:
+        return ""
+
+    value = normalize_text(value)
+
+    if "," in value:
+        surname, given_names = value.split(",", 1)
+        value = f"{given_names} {surname}"
+
+    return " ".join(value.split())
+
+
+def qc_names_match(name1, name2):
+    """Match FIRST NAME LAST NAME and LAST NAME, FIRST NAME."""
+    normalized1 = canonical_qc_name(name1)
+    normalized2 = canonical_qc_name(name2)
+
+    return bool(
+        normalized1
+        and normalized2
+        and normalized1 == normalized2
+    )
+
+
+# ---------------------------------------------------------
+# PROJECT ACCESS
+# ---------------------------------------------------------
+
 def allowed_project_ids():
     u = current_user()
 
@@ -302,10 +350,16 @@ def allowed_project_ids():
         return []
 
     if u.role == "ADMIN":
-        return [p.id for p in Project.query.all()]
+        return [
+            p.id
+            for p in Project.query.all()
+        ]
 
-    # Include current multi-project assignments.
-    ids = {p.id for p in u.assigned_projects}
+    # Current multi-project assignments.
+    ids = {
+        p.id
+        for p in u.assigned_projects
+    }
 
     # Backward compatibility for legacy assignments.
     if u.assigned_project_id:
@@ -314,6 +368,9 @@ def allowed_project_ids():
     return sorted(ids)
 
 
+# ---------------------------------------------------------
+# SHARED QC ROSTERS
+# ---------------------------------------------------------
 
 def get_qc_shared_rosters(qc_name, qc_user=None):
     """
@@ -329,9 +386,7 @@ def get_qc_shared_rosters(qc_name, qc_user=None):
     historical attendance records.
     """
 
-    normalized_name = normalize_text(qc_name)
-
-    if not normalized_name:
+    if not canonical_qc_name(qc_name):
         return []
 
     # When the QC account is known, use its assigned projects.
@@ -341,7 +396,7 @@ def get_qc_shared_rosters(qc_name, qc_user=None):
             for project in qc_user.assigned_projects
         }
 
-        # Preserve projects assigned through the legacy single-project field.
+        # Preserve legacy single-project assignments.
         if qc_user.assigned_project_id:
             allowed_ids.add(qc_user.assigned_project_id)
 
@@ -369,34 +424,55 @@ def get_qc_shared_rosters(qc_name, qc_user=None):
     return [
         roster
         for roster in rosters
-        if normalize_text(roster.qc_name) == normalized_name
+        if qc_names_match(roster.qc_name, qc_name)
     ]
+
 
 def get_shared_rosters_for_actor(roster):
     """Resolve shared roster entries without mixing same-name QCs."""
+
     actor = current_user()
 
+    if not actor:
+        return []
+
     if actor.role == "QC":
-        if normalize_text(actor.full_name) != normalize_text(roster.qc_name):
+
+        # Verify that the logged-in QC matches the roster name.
+        if not qc_names_match(
+            actor.full_name,
+            roster.qc_name
+        ):
             return []
+
         qc_user = actor
+
     else:
+        # Admin must identify exactly one QC account.
         matching_users = [
             user
             for user in User.query.filter_by(
                 role="QC",
                 active=True
             ).all()
-            if normalize_text(user.full_name)
-            == normalize_text(roster.qc_name)
+            if qc_names_match(
+                user.full_name,
+                roster.qc_name
+            )
             and roster.project_id in (
-                {project.id for project in user.assigned_projects}
-                | ({user.assigned_project_id} if user.assigned_project_id else set())
+                {
+                    project.id
+                    for project in user.assigned_projects
+                }
+                | (
+                    {user.assigned_project_id}
+                    if user.assigned_project_id
+                    else set()
+                )
             )
         ]
 
-        # If identity is ambiguous or cannot be established, limit
-        # the operation to the selected roster rather than merging names.
+        # Avoid accidentally combining different QC accounts.
         if len(matching_users) != 1:
             return [roster]
 
@@ -407,10 +483,20 @@ def get_shared_rosters_for_actor(roster):
         qc_user=qc_user
     )
 
-    return shared if roster.id in {item.id for item in shared} else []
+    # Ensure the selected roster belongs to the resolved QC.
+    return (
+        shared
+        if roster.id in {item.id for item in shared}
+        else []
+    )
 
+
+# ---------------------------------------------------------
+# PROJECT VALIDATION
+# ---------------------------------------------------------
 
 def project_or_404(project_id):
+
     if project_id not in allowed_project_ids():
         abort(403)
 
@@ -422,26 +508,31 @@ def project_or_404(project_id):
     return project
 
 
-def normalize_text(value):
-    """Normalize project/header text to avoid whitespace/case mismatches."""
-    value = unicodedata.normalize("NFKC", str(value or ""))
-    return " ".join(value.split()).casefold()
-
+# ---------------------------------------------------------
+# DATE PARSING
+# ---------------------------------------------------------
 
 def parse_work_date(value):
     """Accept common CSV dates and ODS date/datetime values."""
-    if value is None or (isinstance(value, float) and math.isnan(value)):
+
+    if value is None or (
+        isinstance(value, float) and math.isnan(value)
+    ):
         raise ValueError("DATE is required.")
 
     if isinstance(value, (datetime, date)):
-        return value.date() if isinstance(value, datetime) else value
+        return (
+            value.date()
+            if isinstance(value, datetime)
+            else value
+        )
 
     text_value = str(value).strip()
 
     if not text_value:
         raise ValueError("DATE is required.")
 
-    # Handles ODS/Pandas values such as 2026-11-05 00:00:00.
+    # Handles values such as 2026-11-05 00:00:00.
     try:
         return datetime.fromisoformat(text_value).date()
     except ValueError:
@@ -455,14 +546,20 @@ def parse_work_date(value):
         "%m-%d-%Y",
     ):
         try:
-            return datetime.strptime(text_value, fmt).date()
+            return datetime.strptime(
+                text_value,
+                fmt
+            ).date()
         except ValueError:
             continue
 
     try:
         return date.fromisoformat(text_value[:10])
     except ValueError:
-        raise ValueError(f"Invalid DATE value: {text_value}")
+        raise ValueError(
+            f"Invalid DATE value: {text_value}"
+        )
+
 
 
 # =========================================================
@@ -688,18 +785,33 @@ def logout():
 def dashboard():
     u = current_user()
 
+    # -----------------------------------------------------
+    # PROJECT ACCESS
+    # -----------------------------------------------------
+
     if u.role == "ADMIN":
-        projects = Project.query.order_by(Project.name).all()
-        allowed_ids = [p.id for p in projects]
+        projects = Project.query.order_by(
+            Project.name
+        ).all()
+
+        allowed_ids = [
+            p.id for p in projects
+        ]
+
     else:
         allowed_ids = allowed_project_ids()
 
         projects = Project.query.filter(
             Project.id.in_(allowed_ids)
-        ).order_by(Project.name).all()
+        ).order_by(
+            Project.name
+        ).all()
 
     if u.role != "ADMIN" and not allowed_ids:
-        abort(403, description="No assigned projects.")
+        abort(
+            403,
+            description="No assigned projects."
+        )
 
     # -----------------------------------------------------
     # PROJECT FILTER
@@ -712,27 +824,47 @@ def dashboard():
     ]
 
     if not requested_ids:
-        old_selected = request.args.get("project_id", "").strip()
+        old_selected = request.args.get(
+            "project_id",
+            ""
+        ).strip()
 
         if old_selected == "all":
-            requested_ids = [str(pid) for pid in allowed_ids]
+            requested_ids = [
+                str(pid) for pid in allowed_ids
+            ]
+
         elif old_selected:
             requested_ids = [old_selected]
+
         else:
-            requested_ids = [str(pid) for pid in allowed_ids]
+            requested_ids = [
+                str(pid) for pid in allowed_ids
+            ]
 
     try:
         requested_ids = list(
-            dict.fromkeys(int(pid) for pid in requested_ids)
+            dict.fromkeys(
+                int(pid)
+                for pid in requested_ids
+            )
         )
+
     except (ValueError, TypeError):
         abort(400)
 
-    if any(pid not in allowed_ids for pid in requested_ids):
+    # Validate every requested project.
+    if any(
+        pid not in allowed_ids
+        for pid in requested_ids
+    ):
         abort(403)
 
     if u.role != "ADMIN" and not requested_ids:
-        abort(400, description="No projects selected.")
+        abort(
+            400,
+            description="No projects selected."
+        )
 
     selected_project_ids = requested_ids
 
@@ -747,11 +879,13 @@ def dashboard():
 
     try:
         day = date.fromisoformat(work_date)
+
     except (ValueError, TypeError):
         day = now_ph().date()
 
     project_names = {
-        p.id: p.name for p in projects
+        p.id: p.name
+        for p in projects
     }
 
     # -----------------------------------------------------
@@ -759,8 +893,11 @@ def dashboard():
     # -----------------------------------------------------
 
     if selected_project_ids:
+
         perf = Performance.query.filter(
-            Performance.project_id.in_(selected_project_ids),
+            Performance.project_id.in_(
+                selected_project_ids
+            ),
             Performance.work_date == day
         ).order_by(
             Performance.project_id,
@@ -770,7 +907,9 @@ def dashboard():
         ).all()
 
         selected_rosters = Roster.query.filter(
-            Roster.project_id.in_(selected_project_ids),
+            Roster.project_id.in_(
+                selected_project_ids
+            ),
             Roster.active.is_(True)
         ).order_by(
             Roster.project_id,
@@ -782,7 +921,8 @@ def dashboard():
         selected_rosters = []
 
     workload = sum(
-        record.workload for record in perf
+        record.workload or 0
+        for record in perf
     )
 
     total_manhours = sum(
@@ -792,7 +932,8 @@ def dashboard():
 
     avg_speed = (
         workload / total_manhours
-        if total_manhours > 0 else None
+        if total_manhours > 0
+        else None
     )
 
     # -----------------------------------------------------
@@ -802,43 +943,67 @@ def dashboard():
 
     grouped_rosters = {}
 
+    # Retrieve active QC accounts once.
+    active_qc_users = User.query.filter_by(
+        role="QC",
+        active=True
+    ).all()
+
     for person in selected_rosters:
-        normalized_name = normalize_text(person.qc_name)
 
         matching_users = [
             user
-            for user in User.query.filter_by(
-                role="QC",
-                active=True
-            ).all()
-            if normalize_text(user.full_name) == normalized_name
+            for user in active_qc_users
+
+            # Correctly match both name formats:
+            # FIRST NAME LAST NAME
+            # LAST NAME, FIRST NAME
+            if qc_names_match(
+                user.full_name,
+                person.qc_name
+            )
+
+            # The selected roster's project must belong
+            # to the matched QC account.
             and person.project_id in (
-                {project.id for project in user.assigned_projects}
-                | ({user.assigned_project_id} if user.assigned_project_id else set())
+                {
+                    project.id
+                    for project in user.assigned_projects
+                }
+                | (
+                    {user.assigned_project_id}
+                    if user.assigned_project_id
+                    else set()
+                )
             )
         ]
 
         if len(matching_users) == 1:
+
             qc_user = matching_users[0]
+
             group_key = f"user:{qc_user.id}"
 
+            # Retrieve this QC's roster entries across
+            # all assigned projects.
             shared_rosters = get_qc_shared_rosters(
                 person.qc_name,
                 qc_user=qc_user
             )
 
-            # Fallback for display only if shared records
+            # Fallback for display if shared records
             # cannot be resolved safely.
             if not shared_rosters:
                 shared_rosters = [person]
 
         else:
-            # Avoid combining different or ambiguous accounts
-            # just because their names are the same.
+            # Do not combine different or ambiguous QC accounts.
             group_key = f"roster:{person.id}"
+
             shared_rosters = [person]
 
         if group_key not in grouped_rosters:
+
             grouped_rosters[group_key] = {
                 "qc_name": person.qc_name,
                 "roster": person,
@@ -849,108 +1014,143 @@ def dashboard():
 
         group = grouped_rosters[group_key]
 
+        # Include all assigned project names in the group.
         for shared_roster in group["shared_rosters"]:
+
             group["project_names"].add(
                 project_names.get(
                     shared_roster.project_id,
                     "Unknown Project"
                 )
             )
-                    
+
         # Prefer a representative roster from the
         # currently selected projects.
         if person.project_id in selected_project_ids:
+
             group["roster"] = person
             group["roster_id"] = person.id
 
-    
     # -----------------------------------------------------
-    # LOAD SHARED ATTENDANCE RECORDS AND CUT-TIME HISTORY
+    # LOAD SHARED ATTENDANCE RECORDS
+    # AND CUT-TIME HISTORY
     # -----------------------------------------------------
 
     roster_groups = []
 
     for group in grouped_rosters.values():
+
         shared_rosters = group["shared_rosters"]
 
         shared_roster_ids = [
-            roster.id for roster in shared_rosters
+            roster.id
+            for roster in shared_rosters
         ]
 
-        attendance_records = Attendance.query.filter(
-            Attendance.roster_id.in_(shared_roster_ids),
-            Attendance.work_date == day
-        ).order_by(
-            Attendance.id.desc()
-        ).all() if shared_roster_ids else []
+        # Retrieve Attendance across all assigned projects.
+        attendance_records = (
+            Attendance.query.filter(
+                Attendance.roster_id.in_(
+                    shared_roster_ids
+                ),
+                Attendance.work_date == day
+            ).order_by(
+                Attendance.id.desc()
+            ).all()
+            if shared_roster_ids
+            else []
+        )
 
-        # Select the most recently updated attendance record.
+        # Select the most recently updated Attendance record.
         attendance = None
 
         if attendance_records:
+
             attendance = max(
                 attendance_records,
                 key=lambda record: (
                     record.updated_at.isoformat()
-                    if record.updated_at else "",
+                    if record.updated_at
+                    else "",
                     record.id
                 )
             )
 
-        # Retrieve cut-time sessions for this selected date
-        # across all shared attendance records.
+        # -------------------------------------------------
+        # CUT-TIME RECORDS
+        # -------------------------------------------------
+
         attendance_ids = [
-            record.id for record in attendance_records
+            record.id
+            for record in attendance_records
         ]
 
-        cut_time_records = CutTime.query.filter(
-            CutTime.attendance_id.in_(attendance_ids)
-        ).order_by(
-            CutTime.id
-        ).all() if attendance_ids else []
+        cut_time_records = (
+            CutTime.query.filter(
+                CutTime.attendance_id.in_(
+                    attendance_ids
+                )
+            ).order_by(
+                CutTime.id
+            ).all()
+            if attendance_ids
+            else []
+        )
 
-        # Group cut-time sessions by attendance record.
+        # Group Cut-Time sessions by Attendance record.
         cut_times_by_attendance = {}
 
         for cut_time in cut_time_records:
+
             cut_times_by_attendance.setdefault(
-                cut_time.attendance_id, []
+                cut_time.attendance_id,
+                []
             ).append(cut_time)
 
-        # Prefer the representative roster's cut-time history.
-        # This prevents displaying duplicate sessions copied
-        # across the QC's assigned projects.
+        # Prefer the representative roster's
+        # Attendance record if it contains Cut-Time.
         preferred_attendance = next(
             (
                 record
                 for record in attendance_records
-                if record.roster_id == group["roster_id"]
-                and cut_times_by_attendance.get(record.id)
+
+                if (
+                    record.roster_id == group["roster_id"]
+                    and cut_times_by_attendance.get(
+                        record.id
+                    )
+                )
             ),
             None
         )
 
-        # If the representative project has no cut-time records,
-        # use another shared attendance record that has sessions.
+        # If the representative project has no sessions,
+        # use another shared Attendance record with sessions.
         if not preferred_attendance:
+
             preferred_attendance = next(
                 (
                     record
                     for record in attendance_records
-                    if cut_times_by_attendance.get(record.id)
+
+                    if cut_times_by_attendance.get(
+                        record.id
+                    )
                 ),
                 None
             )
 
         displayed_cut_times = (
             cut_times_by_attendance.get(
-                preferred_attendance.id, []
+                preferred_attendance.id,
+                []
             )
-            if preferred_attendance else []
+            if preferred_attendance
+            else []
         )
 
         total_cut_time = sum(
-            item.duration_minutes
+            item.duration_minutes or 0
             for item in displayed_cut_times
         )
 
@@ -966,6 +1166,10 @@ def dashboard():
             )
         })
 
+    # -----------------------------------------------------
+    # SORT QC ATTENDANCE GROUPS
+    # -----------------------------------------------------
+
     roster_groups.sort(
         key=lambda item: item["qc_name"].casefold()
     )
@@ -977,46 +1181,72 @@ def dashboard():
     present = sum(
         1
         for group in roster_groups
-        if group["attendance"]
-        and group["attendance"].status in (
-            "PRESENT",
-            "UNDERTIME"
+
+        if (
+            group["attendance"]
+            and group["attendance"].status in (
+                "PRESENT",
+                "UNDERTIME"
+            )
         )
     )
 
     absent = sum(
         1
         for group in roster_groups
-        if group["attendance"]
-        and group["attendance"].status == "ABSENT"
+
+        if (
+            group["attendance"]
+            and group["attendance"].status == "ABSENT"
+        )
     )
 
     total = present + absent
 
+    # -----------------------------------------------------
+    # RENDER DASHBOARD
+    # -----------------------------------------------------
+
     return render_template(
         "dashboard.html",
+
         projects=projects,
         project_names=project_names,
+
         selected=selected_project_ids,
         selected_project_ids=selected_project_ids,
+
         day=day,
 
-        # Keep the original roster variable available.
+        # Original roster variable.
         roster=selected_rosters,
 
-        # New grouped attendance data.
+        # Grouped Attendance data.
         roster_groups=roster_groups,
 
+        # Performance data.
         perf=perf,
+
+        # Attendance summary.
         present=present,
         absent=absent,
-        present_pct=round(present / total * 100) if total else 0,
-        absent_pct=round(absent / total * 100) if total else 0,
+
+        present_pct=(
+            round(present / total * 100)
+            if total
+            else 0
+        ),
+
+        absent_pct=(
+            round(absent / total * 100)
+            if total
+            else 0
+        ),
+
+        # Performance summary.
         workload=workload,
         avg_speed=avg_speed
     )
-
-
 
 
 # =========================================================
