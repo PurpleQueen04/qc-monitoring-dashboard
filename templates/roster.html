@@ -8,6 +8,8 @@
 
 <section class="card">
     <form method="post" class="gridform">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
         <label>
             Project
             <select name="project_id" required>
@@ -87,20 +89,30 @@
                     </td>
 
                     <td>
-                        
-<form
-    method="post"
-    action="{{ url_for('delete_roster_qc') }}"
-    onsubmit="return confirmDelete(this);"
->
-    <input
-        type="hidden"
-        name="qc_name"
-        value="{{ q.qc_name }}"
-    >
-    <button type="submit" class="delete-roster-btn">Delete</button>
-</form>
+                        <form
+                            method="post"
+                            action="{{ url_for('delete_roster_qc') }}"
+                            onsubmit="return confirmDelete(this);"
+                        >
+                            <input
+                                type="hidden"
+                                name="csrf_token"
+                                value="{{ csrf_token() }}"
+                            >
 
+                            <input
+                                type="hidden"
+                                name="qc_name"
+                                value="{{ q.qc_name }}"
+                            >
+
+                            <button
+                                type="submit"
+                                class="delete-roster-btn"
+                            >
+                                Delete
+                            </button>
+                        </form>
                     </td>
                 </tr>
                 {% else %}
@@ -222,7 +234,6 @@ document.addEventListener("DOMContentLoaded", function () {
     projectFilter.addEventListener("change", filterRoster);
 });
 
-
 function confirmDelete(form) {
     const qcName = form.querySelector(
         'input[name="qc_name"]'
@@ -236,7 +247,6 @@ function confirmDelete(form) {
         "Performance and OT records will be retained."
     );
 }
-
 </script>
 
 {% endblock %}
