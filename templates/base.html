@@ -6,6 +6,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>QC Monitoring</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+
+    <style>
+        .logout-form {
+            display: inline;
+            margin: 0;
+            padding: 0;
+        }
+
+        .logout-btn {
+            background: none;
+            border: none;
+            color: inherit;
+            font: inherit;
+            cursor: pointer;
+            padding: 0;
+        }
+
+        .logout-btn:hover {
+            opacity: 0.75;
+        }
+    </style>
 </head>
 
 <body>
@@ -25,7 +46,22 @@
         {% endif %}
 
         <a href="{{ url_for('ot_records') }}">Overtime Hours</a>
-        <a href="{{ url_for('logout') }}">Logout</a>
+
+        <form
+            method="POST"
+            action="{{ url_for('logout') }}"
+            class="logout-form"
+        >
+            <input
+                type="hidden"
+                name="csrf_token"
+                value="{{ csrf_token() }}"
+            >
+
+            <button type="submit" class="logout-btn">
+                Logout
+            </button>
+        </form>
     </nav>
 
     <div class="user">
