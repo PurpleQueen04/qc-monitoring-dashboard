@@ -671,7 +671,8 @@ def login():
     return render_template("login.html")
 
 
-@app.get("/logout")
+@app.post("/logout")
+@login_required
 def logout():
     session.clear()
     return redirect(url_for("login"))
