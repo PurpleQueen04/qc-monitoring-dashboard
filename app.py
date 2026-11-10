@@ -18,6 +18,7 @@ from flask import (
 )
 
 from flask_sqlalchemy import SQLAlchemy
+from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
@@ -45,6 +46,7 @@ app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
 
 db = SQLAlchemy(app)
+csrf = CSRFProtect(app)
 
 
 def now_ph():
@@ -318,12 +320,16 @@ def allowed_project_ids():
 
 
 
-def get_qc_shared_rosters(qc_name):
+def get_qc_shared_rosters(qc_name, qc_user=None):
     """
-    Get all matching roster entries for one QC name
-    across projects accessible to the current user.
+    Get all matching roster entries for one QC.
 
-    A QC login account is NOT required.
+    If a QC account is identified, use that account's
+    assigned projects only.
+
+    If no QC account is supplied, use the current user's
+    accessible projects.
+
     Includes inactive roster entries to preserve
     historical attendance records.
     """
@@ -333,24 +339,31 @@ def get_qc_shared_rosters(qc_name):
     if not normalized_name:
         return []
 
-    actor = current_user()
-
-    # Admin can access all projects.
-    if actor and actor.role == "ADMIN":
+    # When the QC account is known, use its assigned projects.
+    if qc_user:
         allowed_ids = {
             project.id
-            for project in Project.query.all()
+            for project in qc_user.assigned_projects
         }
 
-    # QC can access assigned projects only.
+        # Preserve projects assigned through the legacy single-project field.
+        if qc_user.assigned_project_id:
+            allowed_ids.add(qc_user.assigned_project_id)
+
     else:
-        allowed_ids = set(allowed_project_ids())
+        actor = current_user()
+
+        if actor and actor.role == "ADMIN":
+            allowed_ids = {
+                project.id
+                for project in Project.query.all()
+            }
+        else:
+            allowed_ids = set(allowed_project_ids())
 
     if not allowed_ids:
         return []
 
-    # Find matching roster entries directly.
-    # No matching User account is required.
     rosters = Roster.query.filter(
         Roster.project_id.in_(allowed_ids)
     ).order_by(
@@ -363,6 +376,43 @@ def get_qc_shared_rosters(qc_name):
         for roster in rosters
         if normalize_text(roster.qc_name) == normalized_name
     ]
+
+def get_shared_rosters_for_actor(roster):
+    """Resolve shared roster entries without mixing same-name QCs."""
+    actor = current_user()
+
+    if actor.role == "QC":
+        if normalize_text(actor.full_name) != normalize_text(roster.qc_name):
+            return []
+        qc_user = actor
+    else:
+        matching_users = [
+            user
+            for user in User.query.filter_by(
+                role="QC",
+                active=True
+            ).all()
+            if normalize_text(user.full_name)
+            == normalize_text(roster.qc_name)
+            and roster.project_id in (
+                {project.id for project in user.assigned_projects}
+                | ({user.assigned_project_id} if user.assigned_project_id else set())
+            )
+        ]
+
+        # If identity is ambiguous or cannot be established, limit
+        # the operation to the selected roster rather than merging names.
+        if len(matching_users) != 1:
+            return [roster]
+
+        qc_user = matching_users[0]
+
+    shared = get_qc_shared_rosters(
+        roster.qc_name,
+        qc_user=qc_user
+    )
+
+    return shared if roster.id in {item.id for item in shared} else []
 
 
 def project_or_404(project_id):
@@ -736,15 +786,14 @@ def dashboard():
         record.workload for record in perf
     )
 
-    speeds = [
-        record.workload / record.manhours
+    total_manhours = sum(
+        record.manhours or 0
         for record in perf
-        if record.manhours and record.manhours > 0
-    ]
+    )
 
     avg_speed = (
-        sum(speeds) / len(speeds)
-        if speeds else None
+        workload / total_manhours
+        if total_manhours > 0 else None
     )
 
     # -----------------------------------------------------
@@ -764,6 +813,10 @@ def dashboard():
                 active=True
             ).all()
             if normalize_text(user.full_name) == normalized_name
+            and person.project_id in (
+                {project.id for project in user.assigned_projects}
+                | ({user.assigned_project_id} if user.assigned_project_id else set())
+            )
         ]
 
         if len(matching_users) == 1:
@@ -771,7 +824,8 @@ def dashboard():
             group_key = f"user:{qc_user.id}"
 
             shared_rosters = get_qc_shared_rosters(
-                person.qc_name
+                person.qc_name,
+                qc_user=qc_user
             )
 
             # Fallback for display only if shared records
@@ -1095,8 +1149,8 @@ def update_attendance(roster_id):
         time_left = None
 
     # Get this QC's roster entries across assigned projects.
-    shared_rosters = get_qc_shared_rosters(
-        roster.qc_name
+    shared_rosters = get_shared_rosters_for_actor(
+        roster
     )
 
     if not shared_rosters:
@@ -1232,7 +1286,7 @@ def add_cut_time(roster_id):
         return dashboard_redirect()
 
     # Resolve shared QC rosters.
-    shared_rosters = get_qc_shared_rosters(roster.qc_name)
+    shared_rosters = get_shared_rosters_for_actor(roster)
 
     if not shared_rosters:
         app.logger.error(
@@ -1300,57 +1354,39 @@ def add_cut_time(roster_id):
     in_s = t2.strftime("%H:%M")
 
     try:
+        # Keep attendance synchronized by the attendance route, but store
+        # each cut-time session only once to avoid duplicate sessions.
         source_attendance = Attendance.query.filter_by(
             roster_id=roster.id,
             work_date=work_date
         ).first()
 
-        # Create cut-time records across all assigned projects.
-        for shared_roster in active_shared_rosters:
-
-            attendance = Attendance.query.filter_by(
-                roster_id=shared_roster.id,
-                work_date=work_date
-            ).first()
-
-            if not attendance:
-                attendance = Attendance(
-                    roster_id=shared_roster.id,
-                    project_id=shared_roster.project_id,
-                    work_date=work_date,
-                    status=(
-                        source_attendance.status
-                        if source_attendance else "PRESENT"
-                    ),
-                    leave_type=(
-                        source_attendance.leave_type
-                        if source_attendance else None
-                    ),
-                    time_left=(
-                        source_attendance.time_left
-                        if source_attendance else None
-                    ),
-                    updated_by=current_user().id
-                )
-
-                db.session.add(attendance)
-                db.session.flush()
-
-            db.session.add(
-                CutTime(
-                    attendance_id=attendance.id,
-                    time_out=out_s,
-                    time_in=in_s,
-                    duration_minutes=mins,
-                    created_by=current_user().id
-                )
+        if not source_attendance:
+            source_attendance = Attendance(
+                roster_id=roster.id,
+                project_id=roster.project_id,
+                work_date=work_date,
+                status="PRESENT",
+                updated_by=current_user().id
             )
+            db.session.add(source_attendance)
+            db.session.flush()
+
+        db.session.add(
+            CutTime(
+                attendance_id=source_attendance.id,
+                time_out=out_s,
+                time_in=in_s,
+                duration_minutes=mins,
+                created_by=current_user().id
+            )
+        )
 
         audit(
             "CUT_TIME_ADD",
             f"{roster.qc_name} | {work_date} | "
             f"{out_s}-{in_s} | {mins} minutes | "
-            f"Shared across assigned projects"
+            f"Single shared QC session"
         )
 
         db.session.commit()
@@ -1370,7 +1406,7 @@ def add_cut_time(roster_id):
         return dashboard_redirect(work_date)
 
     flash(
-        "Cut-time session added across assigned projects.",
+        "Cut-time session added successfully.",
         "success"
     )
 
@@ -1753,6 +1789,342 @@ def upload_csv():
         "dashboard",
         project_ids=selected_ids
     ))
+
+
+# =========================================================
+# ADMIN - EDIT QC PERFORMANCE
+# =========================================================
+
+@app.route(
+    "/admin/performance/<int:performance_id>/edit",
+    methods=["GET", "POST"]
+)
+@login_required
+@admin_required
+def edit_performance(performance_id):
+    record = db.session.get(Performance, performance_id)
+
+    if not record:
+        abort(404)
+
+    project = db.session.get(Project, record.project_id)
+
+    if not project:
+        abort(404)
+
+    def return_to_dashboard():
+        raw_ids = request.values.getlist("project_ids")
+
+        try:
+            project_ids = list(dict.fromkeys(
+                int(pid) for pid in raw_ids
+            ))
+        except (ValueError, TypeError):
+            project_ids = []
+
+        # Keep only existing project IDs.
+        allowed_ids = set(allowed_project_ids())
+        project_ids = [
+            pid for pid in project_ids
+            if pid in allowed_ids
+        ]
+
+        if not project_ids:
+            project_ids = [record.project_id]
+
+        return_date = request.values.get(
+            "date",
+            record.work_date.isoformat()
+        )
+
+        try:
+            date.fromisoformat(return_date)
+        except (ValueError, TypeError):
+            return_date = record.work_date.isoformat()
+
+        return redirect(url_for(
+            "dashboard",
+            project_ids=project_ids,
+            date=return_date
+        ))
+
+    if request.method == "POST":
+        qc_name = request.form.get(
+            "qc_name", ""
+        ).strip()
+
+        qc_assigned = request.form.get(
+            "qc_assigned", ""
+        ).strip()
+
+        remarks = request.form.get(
+            "remarks", ""
+        ).strip()
+
+        try:
+            work_date = date.fromisoformat(
+                request.form.get("work_date", "")
+            )
+
+            manhours_value = request.form.get(
+                "manhours", ""
+            ).strip()
+
+            manhours = (
+                float(manhours_value)
+                if manhours_value else None
+            )
+
+            workload = float(
+                request.form.get("workload", "")
+            )
+
+        except (ValueError, TypeError):
+            flash(
+                "Please enter a valid date, manhours, and workload.",
+                "error"
+            )
+            return return_to_dashboard_edit(
+                performance_id,
+                request
+            )
+
+        if not qc_name:
+            flash("QC Name is required.", "error")
+            return return_to_dashboard_edit(
+                performance_id,
+                request
+            )
+
+        if (
+            manhours is not None
+            and (
+                not math.isfinite(manhours)
+                or manhours < 0
+            )
+        ):
+            flash(
+                "Manhours must be zero or greater.",
+                "error"
+            )
+            return return_to_dashboard_edit(
+                performance_id,
+                request
+            )
+
+        if not math.isfinite(workload) or workload < 0:
+            flash(
+                "Workload must be zero or greater.",
+                "error"
+            )
+            return return_to_dashboard_edit(
+                performance_id,
+                request
+            )
+
+        # Prevent duplicate records under the existing
+        # project + QC name + date unique constraint.
+        duplicate = Performance.query.filter(
+            Performance.project_id == record.project_id,
+            Performance.qc_name == qc_name,
+            Performance.work_date == work_date,
+            Performance.id != record.id
+        ).first()
+
+        if duplicate:
+            flash(
+                "A performance record already exists for this "
+                "QC, project, and date. Please check the existing record.",
+                "error"
+            )
+            return return_to_dashboard_edit(
+                performance_id,
+                request
+            )
+
+        old_details = (
+            f"QC: {record.qc_name} | "
+            f"Date: {record.work_date} | "
+            f"Manhours: {record.manhours} | "
+            f"Workload: {record.workload} | "
+            f"QC Assigned: {record.qc_assigned or 'N/A'} | "
+            f"Remarks: {record.remarks or 'N/A'}"
+        )
+
+        record.qc_name = qc_name
+        record.work_date = work_date
+        record.manhours = manhours
+        record.workload = workload
+        record.qc_assigned = qc_assigned or None
+        record.remarks = remarks or None
+
+        new_details = (
+            f"QC: {record.qc_name} | "
+            f"Date: {record.work_date} | "
+            f"Manhours: {record.manhours} | "
+            f"Workload: {record.workload} | "
+            f"QC Assigned: {record.qc_assigned or 'N/A'} | "
+            f"Remarks: {record.remarks or 'N/A'}"
+        )
+
+        audit(
+            "PERFORMANCE_UPDATE",
+            f"Performance ID: {record.id} | "
+            f"Project: {project.name} | "
+            f"Old: {old_details} | "
+            f"New: {new_details}"
+        )
+
+        try:
+            db.session.commit()
+
+        except Exception:
+            db.session.rollback()
+
+            app.logger.exception(
+                "Failed to update QC Performance record."
+            )
+
+            flash(
+                "Unable to update performance record. "
+                "No changes were saved.",
+                "error"
+            )
+
+            return return_to_dashboard_edit(
+                performance_id,
+                request
+            )
+
+        flash(
+            "QC Performance record updated successfully.",
+            "success"
+        )
+
+        return return_to_dashboard()
+
+    return render_template(
+        "performance_edit.html",
+        record=record,
+        project=project
+    )
+
+
+# Helper for returning to the edit page after validation errors.
+def return_to_dashboard_edit(performance_id, req):
+    raw_ids = req.values.getlist("project_ids")
+
+    try:
+        project_ids = list(dict.fromkeys(
+            int(pid) for pid in raw_ids
+        ))
+    except (ValueError, TypeError):
+        project_ids = []
+
+    return_date = req.values.get("date", "")
+
+    return redirect(url_for(
+        "edit_performance",
+        performance_id=performance_id,
+        project_ids=project_ids,
+        date=return_date
+    ))
+
+
+# =========================================================
+# ADMIN - DELETE QC PERFORMANCE
+# =========================================================
+
+@app.post(
+    "/admin/performance/<int:performance_id>/delete"
+)
+@login_required
+@admin_required
+def delete_performance(performance_id):
+    record = db.session.get(Performance, performance_id)
+
+    if not record:
+        abort(404)
+
+    project = db.session.get(Project, record.project_id)
+
+    if not project:
+        abort(404)
+
+    details = (
+        f"Performance ID: {record.id} | "
+        f"Project: {project.name} | "
+        f"QC: {record.qc_name} | "
+        f"Date: {record.work_date} | "
+        f"Manhours: {record.manhours} | "
+        f"Workload: {record.workload} | "
+        f"QC Assigned: {record.qc_assigned or 'N/A'} | "
+        f"Remarks: {record.remarks or 'N/A'}"
+    )
+
+    audit(
+        "PERFORMANCE_DELETE",
+        details
+    )
+
+    raw_ids = request.form.getlist("project_ids")
+
+    try:
+        project_ids = list(dict.fromkeys(
+            int(pid) for pid in raw_ids
+        ))
+    except (ValueError, TypeError):
+        project_ids = []
+
+    allowed_ids = set(allowed_project_ids())
+
+    project_ids = [
+        pid for pid in project_ids
+        if pid in allowed_ids
+    ]
+
+    if not project_ids:
+        project_ids = [record.project_id]
+
+    return_date = request.form.get(
+        "date",
+        record.work_date.isoformat()
+    )
+
+    try:
+        date.fromisoformat(return_date)
+    except (ValueError, TypeError):
+        return_date = record.work_date.isoformat()
+
+    db.session.delete(record)
+
+    try:
+        db.session.commit()
+
+    except Exception:
+        db.session.rollback()
+
+        app.logger.exception(
+            "Failed to delete QC Performance record."
+        )
+
+        flash(
+            "Unable to delete performance record.",
+            "error"
+        )
+
+    else:
+        flash(
+            "QC Performance record deleted successfully.",
+            "success"
+        )
+
+    return redirect(url_for(
+        "dashboard",
+        project_ids=project_ids,
+        date=return_date
+    ))
+
 
 
 # =========================================================
