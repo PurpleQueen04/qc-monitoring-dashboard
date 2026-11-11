@@ -1100,26 +1100,25 @@ def dashboard():
     present = sum(
         1
         for group in roster_groups
-
         if (
             group["attendance"]
-            and group["attendance"].status in (
-                "PRESENT",
-                "UNDERTIME"
-            )
+            and group["attendance"].status == "PRESENT"
         )
     )
 
     absent = sum(
         1
         for group in roster_groups
-
         if (
             group["attendance"]
-            and group["attendance"].status == "ABSENT"
+            and group["attendance"].status in (
+                "ABSENT",
+                "LEAVE"
+            )
         )
     )
 
+    # UNDERTIME is excluded from both Present and Absent.
     total = present + absent
 
     # -----------------------------------------------------
@@ -3076,6 +3075,7 @@ def users():
 # ADMIN - ABSENT LIST
 # =========================================================
 
+
 @app.route("/admin/absent-list")
 @login_required
 @admin_required
@@ -3087,14 +3087,23 @@ def absent_list():
     to_value = request.args.get("to_date", "")
 
     try:
-        start_date = date.fromisoformat(from_value) if from_value else first_day
-        end_date = date.fromisoformat(to_value) if to_value else today
+        start_date = (
+            date.fromisoformat(from_value)
+            if from_value else first_day
+        )
+        end_date = (
+            date.fromisoformat(to_value)
+            if to_value else today
+        )
 
         if start_date > end_date:
             raise ValueError()
 
     except ValueError:
-        flash("Invalid date range. Please select valid dates.", "error")
+        flash(
+            "Invalid date range. Please select valid dates.",
+            "error"
+        )
         start_date = first_day
         end_date = today
 
@@ -3103,7 +3112,8 @@ def absent_list():
             Roster.qc_name,
             Project.name.label("project_name"),
             Attendance.work_date,
-            Attendance.status
+            Attendance.status,
+            Attendance.leave_type
         )
         .join(Roster, Attendance.roster_id == Roster.id)
         .join(Project, Attendance.project_id == Project.id)
@@ -3122,7 +3132,12 @@ def absent_list():
     summary = {}
 
     for row in attendance_rows:
-        key = (row.qc_name, row.project_name)
+        status = (row.status or "").strip().upper()
+
+        key = (
+            normalize_text(row.qc_name),
+            normalize_text(row.project_name)
+        )
 
         if key not in summary:
             summary[key] = {
@@ -3133,13 +3148,26 @@ def absent_list():
                 "absent_dates": []
             }
 
-        summary[key]["total_days"] += 1
+        # PRESENT, ABSENT, and LEAVE are included
+        # in the attendance-day denominator.
+        # UNDERTIME is excluded.
+        if status in ("PRESENT", "ABSENT", "LEAVE"):
+            summary[key]["total_days"] += 1
 
-        if row.status == "ABSENT":
+        # ABSENT and LEAVE both count as absences.
+        if status in ("ABSENT", "LEAVE"):
             summary[key]["absent_days"] += 1
-            summary[key]["absent_dates"].append(
-                row.work_date.strftime("%Y-%m-%d")
-            )
+
+            date_label = row.work_date.strftime("%Y-%m-%d")
+
+            if status == "LEAVE":
+                leave_type = (
+                    row.leave_type or "UNSPECIFIED"
+                ).upper()
+
+                date_label += f" (LEAVE - {leave_type})"
+
+            summary[key]["absent_dates"].append(date_label)
 
     records = []
 
@@ -3150,7 +3178,10 @@ def absent_list():
         if absent_days == 0:
             continue
 
-        absent_rate = absent_days / total_days * 100 if total_days else 0
+        absent_rate = (
+            absent_days / total_days * 100
+            if total_days else 0
+        )
 
         records.append({
             "name": item["name"],
@@ -3159,7 +3190,12 @@ def absent_list():
             "absent_rate": round(absent_rate, 2)
         })
 
-    records.sort(key=lambda x: (-x["absent_rate"], x["name"].lower()))
+    records.sort(
+        key=lambda x: (
+            -x["absent_rate"],
+            x["name"].lower()
+        )
+    )
 
     return render_template(
         "absent_list.html",
@@ -3167,6 +3203,7 @@ def absent_list():
         start_date=start_date,
         end_date=end_date
     )
+
 
 
 
