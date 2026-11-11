@@ -29,11 +29,7 @@
 
         <label>
             QC Name
-            <input
-                name="qc_name"
-                placeholder="Enter QC name"
-                required
-            >
+            <input name="qc_name" placeholder="Enter QC name" required>
         </label>
 
         <button type="submit">Add to roster</button>
@@ -105,7 +101,7 @@
                         <form
                             method="post"
                             action="{{ url_for('delete_roster_qc') }}"
-                            onsubmit="return confirmDelete(this);"
+                            class="delete-roster-form"
                         >
                             <input
                                 type="hidden"
@@ -206,6 +202,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const rows = document.querySelectorAll(".roster-row");
     const noResults = document.getElementById("noRosterResults");
 
+    // FILTER ROSTER
     function filterRoster() {
         const searchValue = searchInput.value.trim().toLowerCase();
         const selectedProject = projectFilter.value;
@@ -240,19 +237,70 @@ document.addEventListener("DOMContentLoaded", function () {
 
     searchInput.addEventListener("input", filterRoster);
     projectFilter.addEventListener("change", filterRoster);
+
+    // RESTORE SEARCH AND PROJECT FILTER
+    const savedSearch = sessionStorage.getItem("rosterSearchValue");
+    const savedProject = sessionStorage.getItem("rosterProjectValue");
+    const savedScroll = sessionStorage.getItem("rosterScrollY");
+
+    if (savedSearch !== null) {
+        searchInput.value = savedSearch;
+    }
+
+    if (savedProject !== null) {
+        projectFilter.value = savedProject;
+    }
+
+    filterRoster();
+
+    // RESTORE SCROLL POSITION
+    if (savedScroll !== null) {
+        requestAnimationFrame(function () {
+            window.scrollTo(0, Number(savedScroll));
+        });
+    }
+
+    // CLEAR RESTORE DATA AFTER USE
+    sessionStorage.removeItem("rosterScrollY");
+    sessionStorage.removeItem("rosterSearchValue");
+    sessionStorage.removeItem("rosterProjectValue");
+
+    // DELETE CONFIRMATION AND POSITION SAVE
+    document.querySelectorAll(".delete-roster-form").forEach(function (form) {
+        form.addEventListener("submit", function (event) {
+            const qcName = form.querySelector(
+                'input[name="qc_name"]'
+            ).value;
+
+            const confirmed = confirm(
+                "Remove " + qcName +
+                " from ALL active roster projects?\n\n" +
+                "Historical Attendance, Cut-Time, Performance and OT " +
+                "records will be retained."
+            );
+
+            if (!confirmed) {
+                event.preventDefault();
+                return;
+            }
+
+            sessionStorage.setItem(
+                "rosterScrollY",
+                String(window.scrollY)
+            );
+
+            sessionStorage.setItem(
+                "rosterSearchValue",
+                searchInput.value
+            );
+
+            sessionStorage.setItem(
+                "rosterProjectValue",
+                projectFilter.value
+            );
+        });
+    });
 });
-
-function confirmDelete(form) {
-    const qcName = form.querySelector(
-        'input[name="qc_name"]'
-    ).value;
-
-    return confirm(
-        "Remove " + qcName + " from ALL active roster projects?\n\n" +
-        "Historical Attendance, Cut-Time, Performance and OT records " +
-        "will be retained."
-    );
-}
 </script>
 
 {% endblock %}
