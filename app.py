@@ -152,19 +152,24 @@ class Performance(db.Model):
     # Multiple performance rows are allowed.
 
 
+
 class Attendance(db.Model):
     id = db.Column(db.Integer, primary_key=True)
+
     roster_id = db.Column(
         db.Integer,
         db.ForeignKey("roster.id"),
         nullable=False
     )
+
     project_id = db.Column(
         db.Integer,
         db.ForeignKey("project.id"),
         nullable=False
     )
+
     work_date = db.Column(db.Date, nullable=False)
+
     status = db.Column(
         db.String(12),
         nullable=False,
@@ -172,9 +177,15 @@ class Attendance(db.Model):
     )
 
     leave_type = db.Column(db.String(20))
-    
+    leave_reason = db.Column(db.String(255))
+
     time_left = db.Column(db.String(5))
-    updated_by = db.Column(db.Integer, db.ForeignKey("user.id"))
+
+    updated_by = db.Column(
+        db.Integer,
+        db.ForeignKey("user.id")
+    )
+
     updated_at = db.Column(
         db.DateTime(timezone=True),
         default=now_ph,
@@ -1155,6 +1166,7 @@ def dashboard():
     )
 
 
+
 # =========================================================
 # ATTENDANCE
 # =========================================================
@@ -1165,7 +1177,11 @@ def update_attendance(roster_id):
     roster = db.session.get(Roster, roster_id)
 
     allowed_ids = set(allowed_project_ids())
-    # Validate roster and project access.
+
+    # -----------------------------------------------------
+    # VALIDATE ROSTER AND PROJECT ACCESS
+    # -----------------------------------------------------
+
     if not roster:
         app.logger.error(
             "ATTENDANCE 403: Roster not found | Roster ID: %s",
@@ -1183,7 +1199,10 @@ def update_attendance(roster_id):
         )
         abort(403)
 
-    # Get selected projects from the form.
+    # -----------------------------------------------------
+    # GET SELECTED PROJECTS
+    # -----------------------------------------------------
+
     selected_ids = request.form.getlist("project_ids")
 
     if not selected_ids:
@@ -1224,7 +1243,10 @@ def update_attendance(roster_id):
             url_for("dashboard", **redirect_args)
         )
 
-    # Validate attendance date.
+    # -----------------------------------------------------
+    # VALIDATE ATTENDANCE DATE
+    # -----------------------------------------------------
+
     try:
         work_date = date.fromisoformat(
             request.form.get("work_date", "")
@@ -1233,7 +1255,10 @@ def update_attendance(roster_id):
         flash("Invalid attendance date.", "error")
         return dashboard_redirect()
 
-    # Validate attendance status.
+    # -----------------------------------------------------
+    # VALIDATE ATTENDANCE STATUS
+    # -----------------------------------------------------
+
     status = request.form.get(
         "status", ""
     ).strip().upper()
@@ -1248,8 +1273,12 @@ def update_attendance(roster_id):
     if status not in allowed_statuses:
         abort(400)
 
-    # Validate leave type.
+    # -----------------------------------------------------
+    # VALIDATE LEAVE TYPE AND REASON
+    # -----------------------------------------------------
+
     leave_type = None
+    leave_reason = None
 
     if status == "LEAVE":
         leave_type = request.form.get(
@@ -1259,7 +1288,8 @@ def update_attendance(roster_id):
         if leave_type not in (
             "VACATION",
             "SICK",
-            "MATERNITY"
+            "MATERNITY",
+            "OTHERS"
         ):
             flash(
                 "Please select a valid Leave Type.",
@@ -1267,7 +1297,29 @@ def update_attendance(roster_id):
             )
             return dashboard_redirect(work_date)
 
-    # Validate undertime.
+        if leave_type == "OTHERS":
+            leave_reason = request.form.get(
+                "leave_reason", ""
+            ).strip()
+
+            if not leave_reason:
+                flash(
+                    "Please provide a reason for Other Leave.",
+                    "error"
+                )
+                return dashboard_redirect(work_date)
+
+            if len(leave_reason) > 255:
+                flash(
+                    "Leave reason must not exceed 255 characters.",
+                    "error"
+                )
+                return dashboard_redirect(work_date)
+
+    # -----------------------------------------------------
+    # VALIDATE UNDERTIME
+    # -----------------------------------------------------
+
     time_left = request.form.get(
         "time_left", ""
     ).strip() or None
@@ -1282,7 +1334,10 @@ def update_attendance(roster_id):
     if status != "UNDERTIME":
         time_left = None
 
-    # Get this QC's roster entries across assigned projects.
+    # -----------------------------------------------------
+    # GET SHARED QC ROSTERS
+    # -----------------------------------------------------
+
     shared_rosters = get_shared_rosters_for_actor(
         roster
     )
@@ -1315,7 +1370,10 @@ def update_attendance(roster_id):
         )
         abort(403)
 
-    # Update or create attendance for every assigned project.
+    # -----------------------------------------------------
+    # UPDATE OR CREATE ATTENDANCE ACROSS ASSIGNED PROJECTS
+    # -----------------------------------------------------
+
     updated_count = 0
 
     for shared_roster in shared_rosters:
@@ -1340,18 +1398,27 @@ def update_attendance(roster_id):
 
         attendance.status = status
         attendance.leave_type = leave_type
+        attendance.leave_reason = leave_reason
         attendance.time_left = time_left
         attendance.updated_by = current_user().id
 
         updated_count += 1
 
-    # Record audit log.
+    # -----------------------------------------------------
+    # AUDIT LOG
+    # -----------------------------------------------------
+
     audit(
         "ATTENDANCE_UPDATE",
         f"{roster.qc_name} | {work_date} | "
         f"{status} | Leave Type: {leave_type or 'N/A'} | "
+        f"Leave Reason: {leave_reason or 'N/A'} | "
         f"Updated roster records: {updated_count}"
     )
+
+    # -----------------------------------------------------
+    # SAVE
+    # -----------------------------------------------------
 
     db.session.commit()
 
@@ -1361,8 +1428,6 @@ def update_attendance(roster_id):
     )
 
     return dashboard_redirect(work_date)
-
-
 
 
 # =========================================================
