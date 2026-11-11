@@ -769,8 +769,6 @@ def logout():
     return redirect(url_for("login"))
 
 
-
-
 # =========================================================
 # DASHBOARD
 # =========================================================
@@ -888,7 +886,7 @@ def dashboard():
     }
 
     # -----------------------------------------------------
-    # PERFORMANCE REMAINS PROJECT-BASED
+    # PERFORMANCE
     # -----------------------------------------------------
 
     if selected_project_ids:
@@ -905,19 +903,12 @@ def dashboard():
             Performance.id
         ).all()
 
-        selected_rosters = Roster.query.filter(
-            Roster.project_id.in_(
-                selected_project_ids
-            ),
-            Roster.active.is_(True)
-        ).order_by(
-            Roster.project_id,
-            Roster.qc_name
-        ).all()
-
     else:
         perf = []
-        selected_rosters = []
+
+    # -----------------------------------------------------
+    # PERFORMANCE SUMMARY
+    # -----------------------------------------------------
 
     workload = sum(
         record.workload or 0
@@ -933,6 +924,163 @@ def dashboard():
         workload / total_manhours
         if total_manhours > 0
         else None
+    )
+
+    # -----------------------------------------------------
+    # RENDER DASHBOARD
+    # -----------------------------------------------------
+
+    return render_template(
+        "dashboard.html",
+
+        projects=projects,
+        project_names=project_names,
+
+        selected=selected_project_ids,
+        selected_project_ids=selected_project_ids,
+
+        day=day,
+
+        # Performance data.
+        perf=perf,
+
+        # Performance summary.
+        workload=workload,
+        avg_speed=avg_speed
+    )
+
+
+# =========================================================
+# QC ATTENDANCE
+# =========================================================
+
+@app.get("/qc-attendance")
+@login_required
+def qc_attendance():
+    u = current_user()
+
+    # -----------------------------------------------------
+    # PROJECT ACCESS
+    # -----------------------------------------------------
+
+    if u.role == "ADMIN":
+        projects = Project.query.order_by(
+            Project.name
+        ).all()
+
+        allowed_ids = [
+            p.id for p in projects
+        ]
+
+    else:
+        allowed_ids = allowed_project_ids()
+
+        projects = (
+            Project.query.filter(
+                Project.id.in_(allowed_ids)
+            ).order_by(
+                Project.name
+            ).all()
+            if allowed_ids
+            else []
+        )
+
+    if u.role != "ADMIN" and not allowed_ids:
+        abort(
+            403,
+            description="No assigned projects."
+        )
+
+    # -----------------------------------------------------
+    # PROJECT FILTER
+    # -----------------------------------------------------
+
+    requested_ids = [
+        pid.strip()
+        for pid in request.args.getlist("project_ids")
+        if pid.strip()
+    ]
+
+    if not requested_ids:
+        old_selected = request.args.get(
+            "project_id",
+            ""
+        ).strip()
+
+        if old_selected == "all":
+            requested_ids = [
+                str(pid) for pid in allowed_ids
+            ]
+
+        elif old_selected:
+            requested_ids = [old_selected]
+
+        else:
+            requested_ids = [
+                str(pid) for pid in allowed_ids
+            ]
+
+    try:
+        requested_ids = list(
+            dict.fromkeys(
+                int(pid)
+                for pid in requested_ids
+            )
+        )
+
+    except (ValueError, TypeError):
+        abort(400)
+
+    if any(
+        pid not in allowed_ids
+        for pid in requested_ids
+    ):
+        abort(403)
+
+    if u.role != "ADMIN" and not requested_ids:
+        abort(
+            400,
+            description="No projects selected."
+        )
+
+    selected_project_ids = requested_ids
+
+    # -----------------------------------------------------
+    # WORK DATE
+    # -----------------------------------------------------
+
+    work_date = request.args.get(
+        "date",
+        now_ph().date().isoformat()
+    )
+
+    try:
+        day = date.fromisoformat(work_date)
+
+    except (ValueError, TypeError):
+        day = now_ph().date()
+
+    project_names = {
+        p.id: p.name
+        for p in projects
+    }
+
+    # -----------------------------------------------------
+    # LOAD SELECTED ACTIVE ROSTERS
+    # -----------------------------------------------------
+
+    selected_rosters = (
+        Roster.query.filter(
+            Roster.project_id.in_(
+                selected_project_ids
+            ),
+            Roster.active.is_(True)
+        ).order_by(
+            Roster.project_id,
+            Roster.qc_name
+        ).all()
+        if selected_project_ids
+        else []
     )
 
     # -----------------------------------------------------
@@ -955,7 +1103,7 @@ def dashboard():
 
     for person in selected_rosters:
 
-        # PRIMARY IDENTITY: linked QC account
+        # PRIMARY IDENTITY: LINKED QC ACCOUNT
         if person.qc_user_id:
 
             group_key = f"user:{person.qc_user_id}"
@@ -1013,8 +1161,6 @@ def dashboard():
             for item in group["shared_rosters"]
         ]
 
-        # Retrieve Attendance across all authorized
-        # projects assigned to the same QC identity.
         attendance_records = (
             Attendance.query.filter(
                 Attendance.roster_id.in_(
@@ -1028,7 +1174,7 @@ def dashboard():
             else []
         )
 
-        # Select the most recently updated Attendance record.
+        # Select most recently updated Attendance record.
         attendance = None
 
         if attendance_records:
@@ -1043,7 +1189,7 @@ def dashboard():
             )
 
         # -------------------------------------------------
-        # RETRIEVE ALL CUT-TIME SESSIONS
+        # CUT-TIME HISTORY
         # -------------------------------------------------
 
         attendance_ids = [
@@ -1068,10 +1214,6 @@ def dashboard():
             for item in displayed_cut_times
         )
 
-        # -------------------------------------------------
-        # APPEND QC ATTENDANCE GROUP
-        # -------------------------------------------------
-
         roster_groups.append({
             "qc_name": group["qc_name"],
             "roster": group["roster"],
@@ -1085,7 +1227,7 @@ def dashboard():
         })
 
     # -----------------------------------------------------
-    # SORT QC ATTENDANCE GROUPS
+    # SORT QC ATTENDANCE
     # -----------------------------------------------------
 
     roster_groups.sort(
@@ -1093,7 +1235,7 @@ def dashboard():
     )
 
     # -----------------------------------------------------
-    # UNIQUE QC ATTENDANCE SUMMARY
+    # ATTENDANCE SUMMARY
     # -----------------------------------------------------
 
     present = sum(
@@ -1117,15 +1259,14 @@ def dashboard():
         )
     )
 
-    # UNDERTIME is excluded from both Present and Absent.
     total = present + absent
 
     # -----------------------------------------------------
-    # RENDER DASHBOARD
+    # RENDER QC ATTENDANCE
     # -----------------------------------------------------
 
     return render_template(
-        "dashboard.html",
+        "qc_attendance.html",
 
         projects=projects,
         project_names=project_names,
@@ -1135,16 +1276,9 @@ def dashboard():
 
         day=day,
 
-        # Original roster variable.
         roster=selected_rosters,
-
-        # Grouped Attendance data.
         roster_groups=roster_groups,
 
-        # Performance data.
-        perf=perf,
-
-        # Attendance summary.
         present=present,
         absent=absent,
 
@@ -1158,13 +1292,8 @@ def dashboard():
             round(absent / total * 100)
             if total
             else 0
-        ),
-
-        # Performance summary.
-        workload=workload,
-        avg_speed=avg_speed
+        )
     )
-
 
 
 # =========================================================
@@ -1240,7 +1369,7 @@ def update_attendance(roster_id):
             redirect_args["date"] = work_date.isoformat()
 
         return redirect(
-            url_for("dashboard", **redirect_args)
+            url_for("qc_attendance", **redirect_args)
         )
 
     # -----------------------------------------------------
@@ -1473,7 +1602,7 @@ def add_cut_time(roster_id):
             redirect_args["date"] = work_date.isoformat()
 
         return redirect(
-            url_for("dashboard", **redirect_args)
+            url_for("qc_attendance", **redirect_args)
         )
 
     try:
