@@ -440,31 +440,40 @@ def allowed_project_ids_for_user(user):
 
 
 def get_shared_rosters_for_actor(roster):
-    """Share a roster name across the actor's authorized project set.
-
-    QC authorization is based only on project assignment. Matching names are
-    used to keep the same roster person's attendance consistent across those
-    projects; they are not used to grant access to any other project.
     """
+    Share attendance across assigned projects using QC account identity.
+
+    Linked roster records are matched by qc_user_id.
+    Unlinked legacy roster records are kept separate
+    to prevent different QC accounts from being mixed.
+    """
+
     actor = current_user()
+
     if not actor or not roster:
         return []
 
     allowed_ids = set(allowed_project_ids())
+
     if roster.project_id not in allowed_ids:
         return []
 
-    target_name = normalize_text(roster.qc_name)
-    if not target_name:
-        return [roster]
+    authorized_rosters = Roster.query.filter(
+        Roster.project_id.in_(allowed_ids)
+    ).all()
 
-    return [
-        item for item in Roster.query.filter(
-            Roster.project_id.in_(allowed_ids)
-        ).all()
-        if normalize_text(item.qc_name) == target_name
-    ]
+    # PRIMARY IDENTITY: linked QC account
+    if roster.qc_user_id:
+        return [
+            item
+            for item in authorized_rosters
+            if item.qc_user_id == roster.qc_user_id
+        ]
 
+    # LEGACY FALLBACK:
+    # Do not automatically merge unlinked accounts by name.
+    return [roster]
+    
 # ---------------------------------------------------------
 # PROJECT VALIDATION
 # ---------------------------------------------------------
@@ -750,6 +759,7 @@ def logout():
 
 
 
+
 # =========================================================
 # DASHBOARD
 # =========================================================
@@ -775,11 +785,15 @@ def dashboard():
     else:
         allowed_ids = allowed_project_ids()
 
-        projects = Project.query.filter(
-            Project.id.in_(allowed_ids)
-        ).order_by(
-            Project.name
-        ).all()
+        projects = (
+            Project.query.filter(
+                Project.id.in_(allowed_ids)
+            ).order_by(
+                Project.name
+            ).all()
+            if allowed_ids
+            else []
+        )
 
     if u.role != "ADMIN" and not allowed_ids:
         abort(
@@ -911,26 +925,47 @@ def dashboard():
     )
 
     # -----------------------------------------------------
-    # GROUP ATTENDANCE BY QC NAME WITHIN AUTHORIZED PROJECTS
+    # GROUP ATTENDANCE BY QC ACCOUNT ID
     # -----------------------------------------------------
 
     grouped_rosters = {}
-    actor_allowed_ids = set(allowed_project_ids())
+
+    actor_allowed_ids = set(
+        allowed_project_ids()
+    )
+
+    authorized_rosters = (
+        Roster.query.filter(
+            Roster.project_id.in_(actor_allowed_ids)
+        ).all()
+        if actor_allowed_ids
+        else []
+    )
 
     for person in selected_rosters:
-        name_key = normalize_text(person.qc_name) or f"roster:{person.id}"
-        group_key = f"name:{name_key}"
+
+        # PRIMARY IDENTITY: linked QC account
+        if person.qc_user_id:
+
+            group_key = f"user:{person.qc_user_id}"
+
+            shared_rosters = [
+                item
+                for item in authorized_rosters
+                if item.qc_user_id == person.qc_user_id
+            ]
+
+        else:
+            # LEGACY FALLBACK:
+            # Keep unlinked roster entries separate.
+            group_key = f"roster:{person.id}"
+
+            shared_rosters = [person]
+
+        if not shared_rosters:
+            shared_rosters = [person]
 
         if group_key not in grouped_rosters:
-            shared_rosters = [
-                item for item in Roster.query.filter(
-                    Roster.project_id.in_(actor_allowed_ids)
-                ).all()
-                if normalize_text(item.qc_name) == name_key
-            ]
-            if not shared_rosters:
-                shared_rosters = [person]
-
             grouped_rosters[group_key] = {
                 "qc_name": person.qc_name,
                 "roster": person,
@@ -940,9 +975,13 @@ def dashboard():
             }
 
         group = grouped_rosters[group_key]
+
         for shared_roster in group["shared_rosters"]:
             group["project_names"].add(
-                project_names.get(shared_roster.project_id, "Unknown Project")
+                project_names.get(
+                    shared_roster.project_id,
+                    "Unknown Project"
+                )
             )
 
         if person.project_id in selected_project_ids:
@@ -951,22 +990,20 @@ def dashboard():
             group["qc_name"] = person.qc_name
 
     # -----------------------------------------------------
-    # LOAD SHARED ATTENDANCE RECORDS
-    # AND CUT-TIME HISTORY
+    # LOAD SHARED ATTENDANCE AND CUT-TIME HISTORY
     # -----------------------------------------------------
 
     roster_groups = []
 
     for group in grouped_rosters.values():
 
-        shared_rosters = group["shared_rosters"]
-
         shared_roster_ids = [
-            roster.id
-            for roster in shared_rosters
+            item.id
+            for item in group["shared_rosters"]
         ]
 
-        # Retrieve Attendance across all assigned projects.
+        # Retrieve Attendance across all authorized
+        # projects assigned to the same QC identity.
         attendance_records = (
             Attendance.query.filter(
                 Attendance.roster_id.in_(
@@ -984,7 +1021,6 @@ def dashboard():
         attendance = None
 
         if attendance_records:
-
             attendance = max(
                 attendance_records,
                 key=lambda record: (
@@ -996,7 +1032,7 @@ def dashboard():
             )
 
         # -------------------------------------------------
-        # CUT-TIME RECORDS
+        # RETRIEVE ALL CUT-TIME SESSIONS
         # -------------------------------------------------
 
         attendance_ids = [
@@ -1004,7 +1040,7 @@ def dashboard():
             for record in attendance_records
         ]
 
-        cut_time_records = (
+        displayed_cut_times = (
             CutTime.query.filter(
                 CutTime.attendance_id.in_(
                     attendance_ids
@@ -1016,62 +1052,14 @@ def dashboard():
             else []
         )
 
-        # Group Cut-Time sessions by Attendance record.
-        cut_times_by_attendance = {}
-
-        for cut_time in cut_time_records:
-
-            cut_times_by_attendance.setdefault(
-                cut_time.attendance_id,
-                []
-            ).append(cut_time)
-
-        # Prefer the representative roster's
-        # Attendance record if it contains Cut-Time.
-        preferred_attendance = next(
-            (
-                record
-                for record in attendance_records
-
-                if (
-                    record.roster_id == group["roster_id"]
-                    and cut_times_by_attendance.get(
-                        record.id
-                    )
-                )
-            ),
-            None
-        )
-
-        # If the representative project has no sessions,
-        # use another shared Attendance record with sessions.
-        if not preferred_attendance:
-
-            preferred_attendance = next(
-                (
-                    record
-                    for record in attendance_records
-
-                    if cut_times_by_attendance.get(
-                        record.id
-                    )
-                ),
-                None
-            )
-
-        displayed_cut_times = (
-            cut_times_by_attendance.get(
-                preferred_attendance.id,
-                []
-            )
-            if preferred_attendance
-            else []
-        )
-
         total_cut_time = sum(
             item.duration_minutes or 0
             for item in displayed_cut_times
         )
+
+        # -------------------------------------------------
+        # APPEND QC ATTENDANCE GROUP
+        # -------------------------------------------------
 
         roster_groups.append({
             "qc_name": group["qc_name"],
@@ -1177,7 +1165,6 @@ def update_attendance(roster_id):
     roster = db.session.get(Roster, roster_id)
 
     allowed_ids = set(allowed_project_ids())
-
     # Validate roster and project access.
     if not roster:
         app.logger.error(
@@ -2408,12 +2395,16 @@ def delete_performance(performance_id):
 
 
 
+
 # =========================================================
 # EXPORT DATA TO ODS
 # =========================================================
 
 def make_ods_response(dataframe, filename):
     output = io.BytesIO()
+
+    # Work on a copy so the original DataFrame is unchanged.
+    export_df = dataframe.copy()
 
     # Ensure all date columns are exported as readable text.
     date_columns = [
@@ -2423,10 +2414,14 @@ def make_ods_response(dataframe, filename):
     ]
 
     for column in date_columns:
-        if column in dataframe.columns:
-            dataframe[column] = dataframe[column].fillna("").astype(str)
+        if column in export_df.columns:
+            export_df[column] = (
+                export_df[column]
+                .fillna("")
+                .astype(str)
+            )
 
-    dataframe.to_excel(
+    export_df.to_excel(
         output,
         index=False,
         engine="odf",
@@ -2439,41 +2434,66 @@ def make_ods_response(dataframe, filename):
         output,
         as_attachment=True,
         download_name=filename,
-        mimetype="application/vnd.oasis.opendocument.spreadsheet"
+        mimetype=(
+            "application/vnd.oasis.opendocument.spreadsheet"
+        )
     )
 
+
+# =========================================================
+# GET AUTHORIZED EXPORT PROJECT IDS
+# =========================================================
 
 def get_export_project_ids():
     submitted_ids = request.args.getlist("project_ids")
 
+    allowed_ids = set(
+        allowed_project_ids()
+    )
+
     # Backward compatibility with single project_id.
     if not submitted_ids:
-        project_value = request.args.get("project_id", "").strip()
+        project_value = request.args.get(
+            "project_id",
+            ""
+        ).strip()
 
         if project_value == "all" or not project_value:
             submitted_ids = [
-                str(pid) for pid in allowed_project_ids()
+                str(pid) for pid in sorted(allowed_ids)
             ]
         else:
             submitted_ids = [project_value]
 
+    # Validate IDs.
     try:
-        project_ids = list(dict.fromkeys(
-            int(pid) for pid in submitted_ids
-        ))
+        project_ids = list(
+            dict.fromkeys(
+                int(pid)
+                for pid in submitted_ids
+            )
+        )
+
     except (ValueError, TypeError):
         abort(400)
 
-    allowed_ids = allowed_project_ids()
-
     if not project_ids:
-        abort(400, description="No projects selected.")
+        abort(
+            400,
+            description="No projects selected."
+        )
 
-    if any(pid not in allowed_ids for pid in project_ids):
+    # Prevent unauthorized project exports.
+    if any(
+        pid not in allowed_ids
+        for pid in project_ids
+    ):
         abort(403)
 
+    # Verify that all requested projects exist.
     existing_ids = {
-        p.id for p in Project.query.filter(
+        p.id
+        for p in Project.query.filter(
             Project.id.in_(project_ids)
         ).all()
     }
@@ -2484,22 +2504,35 @@ def get_export_project_ids():
     return project_ids
 
 
+# =========================================================
+# EXPORT PROJECT LABEL
+# =========================================================
+
 def export_project_label(project_ids):
     if not project_ids:
         return "No_Projects"
 
     projects = (
-        Project.query.filter(Project.id.in_(project_ids))
+        Project.query.filter(
+            Project.id.in_(project_ids)
+        )
         .order_by(Project.name)
         .all()
     )
 
     if len(projects) == 1:
         name = projects[0].name
-        return secure_filename(name.replace(" ", "_"))
+
+        return secure_filename(
+            name.replace(" ", "_")
+        )
 
     return "All_Projects"
 
+
+# =========================================================
+# PARSE EXPORT DATE
+# =========================================================
 
 def parse_export_date(value):
     if not value:
@@ -2507,9 +2540,12 @@ def parse_export_date(value):
 
     try:
         return date.fromisoformat(value)
-    except ValueError:
-        abort(400, description="Invalid export date.")
 
+    except (ValueError, TypeError):
+        abort(
+            400,
+            description="Invalid export date."
+        )
 
 
 # ---------------------------------------------------------
@@ -2595,6 +2631,7 @@ def export_performance():
 
 
 
+
 # ---------------------------------------------------------
 # EXPORT ATTENDANCE - DATE FILTER
 # ---------------------------------------------------------
@@ -2604,17 +2641,53 @@ def export_performance():
 def export_attendance():
     project_ids = get_export_project_ids()
 
-    date_from = parse_export_date(request.args.get("date_from"))
-    date_to = parse_export_date(request.args.get("date_to"))
+    # -----------------------------------------------------
+    # VALIDATE PROJECT ACCESS
+    # -----------------------------------------------------
+
+    if not project_ids:
+        abort(403, description="No authorized projects to export.")
+
+    allowed_ids = set(allowed_project_ids())
+
+    if any(pid not in allowed_ids for pid in project_ids):
+        abort(403)
+
+    date_from = parse_export_date(
+        request.args.get("date_from")
+    )
+
+    date_to = parse_export_date(
+        request.args.get("date_to")
+    )
 
     if date_from and date_to and date_from > date_to:
-        abort(400, description="From Date cannot be later than To Date.")
+        abort(
+            400,
+            description="From Date cannot be later than To Date."
+        )
+
+    # -----------------------------------------------------
+    # GET ATTENDANCE RECORDS
+    # -----------------------------------------------------
 
     attendance_query = (
-        db.session.query(Attendance, Roster, Project.name)
-        .join(Roster, Attendance.roster_id == Roster.id)
-        .join(Project, Attendance.project_id == Project.id)
-        .filter(Attendance.project_id.in_(project_ids))
+        db.session.query(
+            Attendance,
+            Roster,
+            Project.name
+        )
+        .join(
+            Roster,
+            Attendance.roster_id == Roster.id
+        )
+        .join(
+            Project,
+            Attendance.project_id == Project.id
+        )
+        .filter(
+            Attendance.project_id.in_(project_ids)
+        )
     )
 
     if date_from:
@@ -2633,52 +2706,74 @@ def export_attendance():
         Roster.qc_name
     ).all()
 
-    # Get only Cut-Time records belonging to
-    # the attendance records included in this export.
+    # -----------------------------------------------------
+    # GET ALL CUT-TIME HISTORY
+    # -----------------------------------------------------
+
     attendance_ids = [
         attendance.id
-        for attendance, roster, project_name in attendance_records
+        for attendance, roster, project_name
+        in attendance_records
     ]
-
-    cut_times = []
-
-    if attendance_ids:
-        cut_time_query = (
-            db.session.query(CutTime, Attendance.id)
-            .join(Attendance, CutTime.attendance_id == Attendance.id)
-            .filter(Attendance.id.in_(attendance_ids))
-        )
-
-        cut_times = cut_time_query.order_by(CutTime.id).all()
 
     cut_time_by_attendance = {}
 
-    for cut_time, attendance_id in cut_times:
-        detail = (
-            f"OUT: {cut_time.time_out} | "
-            f"IN: {cut_time.time_in} | "
-            f"DURATION: {cut_time.duration_minutes} minutes"
+    if attendance_ids:
+        cut_times = (
+            db.session.query(
+                CutTime,
+                Attendance.id
+            )
+            .join(
+                Attendance,
+                CutTime.attendance_id == Attendance.id
+            )
+            .filter(
+                Attendance.id.in_(attendance_ids)
+            )
+            .order_by(
+                CutTime.id
+            )
+            .all()
         )
 
-        cut_time_by_attendance.setdefault(
-            attendance_id, []
-        ).append(detail)
+        for cut_time, attendance_id in cut_times:
+
+            detail = (
+                f"OUT: {cut_time.time_out} | "
+                f"IN: {cut_time.time_in} | "
+                f"DURATION: {cut_time.duration_minutes} minutes"
+            )
+
+            cut_time_by_attendance.setdefault(
+                attendance_id,
+                []
+            ).append(detail)
+
+    # -----------------------------------------------------
+    # BUILD EXPORT ROWS
+    # -----------------------------------------------------
 
     rows = []
 
     for attendance, roster, project_name in attendance_records:
+
         rows.append({
             "PROJECT": project_name,
             "QC NAME": roster.qc_name,
             "DATE": (
                 attendance.work_date.strftime("%Y-%m-%d")
-                if attendance.work_date else ""
+                if attendance.work_date
+                else ""
             ),
             "STATUS": attendance.status,
             "LEAVE TYPE": attendance.leave_type or "",
             "TIME LEFT": attendance.time_left or "",
             "CUT-TIME DETAILS": "; ".join(
-                cut_time_by_attendance.get(attendance.id, [])
+                cut_time_by_attendance.get(
+                    attendance.id,
+                    []
+                )
             )
         })
 
@@ -2692,8 +2787,14 @@ def export_attendance():
         "CUT-TIME DETAILS"
     ]
 
-    dataframe = pd.DataFrame(rows, columns=columns)
-    project_label = export_project_label(project_ids)
+    dataframe = pd.DataFrame(
+        rows,
+        columns=columns
+    )
+
+    project_label = export_project_label(
+        project_ids
+    )
 
     return make_ods_response(
         dataframe,
