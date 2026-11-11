@@ -450,13 +450,17 @@ def allowed_project_ids_for_user(user):
     return ids
 
 
+
 def get_shared_rosters_for_actor(roster):
     """
-    Share attendance across assigned projects using QC account identity.
+    Share Attendance and Cut-Time across projects assigned
+    to the same QC account.
 
-    Linked roster records are matched by qc_user_id.
-    Unlinked legacy roster records are kept separate
-    to prevent different QC accounts from being mixed.
+    The current actor must have access to the source roster.
+    Sharing scope is based on the QC account's own assignments,
+    not the current actor's project permissions.
+
+    Unlinked legacy roster records remain separate.
     """
 
     actor = current_user()
@@ -464,26 +468,74 @@ def get_shared_rosters_for_actor(roster):
     if not actor or not roster:
         return []
 
-    allowed_ids = set(allowed_project_ids())
+    # -----------------------------------------------------
+    # VALIDATE CURRENT ACTOR ACCESS
+    # -----------------------------------------------------
 
-    if roster.project_id not in allowed_ids:
+    actor_allowed_ids = set(
+        allowed_project_ids()
+    )
+
+    if roster.project_id not in actor_allowed_ids:
         return []
 
-    authorized_rosters = Roster.query.filter(
-        Roster.project_id.in_(allowed_ids)
-    ).all()
+    # -----------------------------------------------------
+    # LEGACY UNLINKED ROSTER
+    # -----------------------------------------------------
 
-    # PRIMARY IDENTITY: linked QC account
-    if roster.qc_user_id:
-        return [
-            item
-            for item in authorized_rosters
-            if item.qc_user_id == roster.qc_user_id
-        ]
+    if not roster.qc_user_id:
+        return [roster]
 
-    # LEGACY FALLBACK:
-    # Do not automatically merge unlinked accounts by name.
-    return [roster]
+    # -----------------------------------------------------
+    # GET THE QC ACCOUNT
+    # -----------------------------------------------------
+
+    qc_user = db.session.get(
+        User,
+        roster.qc_user_id
+    )
+
+    if not qc_user:
+        return []
+
+    # -----------------------------------------------------
+    # GET THAT QC ACCOUNT'S ASSIGNED PROJECTS
+    # -----------------------------------------------------
+
+    qc_project_ids = {
+        project.id
+        for project in qc_user.assigned_projects
+    }
+
+    # Backward compatibility with legacy assignment.
+    if qc_user.assigned_project_id:
+        qc_project_ids.add(
+            qc_user.assigned_project_id
+        )
+
+    # The source roster must belong to the QC's
+    # actual assigned projects.
+    if roster.project_id not in qc_project_ids:
+        return []
+
+    if not qc_project_ids:
+        return []
+
+    # -----------------------------------------------------
+    # LOAD ROSTERS FOR THIS QC ACCOUNT ONLY
+    # -----------------------------------------------------
+
+    shared_rosters = (
+        Roster.query.filter(
+            Roster.project_id.in_(qc_project_ids),
+            Roster.qc_user_id == qc_user.id
+        ).order_by(
+            Roster.project_id,
+            Roster.id
+        ).all()
+    )
+
+    return shared_rosters
     
 # ---------------------------------------------------------
 # PROJECT VALIDATION
@@ -1065,6 +1117,7 @@ def qc_attendance():
         for p in projects
     }
 
+   
     # -----------------------------------------------------
     # LOAD SELECTED ACTIVE ROSTERS
     # -----------------------------------------------------
@@ -1089,53 +1142,41 @@ def qc_attendance():
 
     grouped_rosters = {}
 
-    actor_allowed_ids = set(
-        allowed_project_ids()
-    )
-
-    authorized_rosters = (
-        Roster.query.filter(
-            Roster.project_id.in_(actor_allowed_ids)
-        ).all()
-        if actor_allowed_ids
-        else []
-    )
-
     for person in selected_rosters:
 
-        # PRIMARY IDENTITY: LINKED QC ACCOUNT
         if person.qc_user_id:
-
             group_key = f"user:{person.qc_user_id}"
-
-            shared_rosters = [
-                item
-                for item in authorized_rosters
-                if item.qc_user_id == person.qc_user_id
-            ]
-
         else:
-            # LEGACY FALLBACK:
-            # Keep unlinked roster entries separate.
+            # Keep unlinked legacy records separate.
             group_key = f"roster:{person.id}"
 
-            shared_rosters = [person]
+        shared_rosters = get_shared_rosters_for_actor(
+            person
+        )
 
+        # Do not bypass QC assignment validation.
+        # Unlinked legacy rosters are already handled
+        # by the helper and return [person].
         if not shared_rosters:
-            shared_rosters = [person]
+            continue
 
         if group_key not in grouped_rosters:
             grouped_rosters[group_key] = {
                 "qc_name": person.qc_name,
                 "roster": person,
                 "roster_id": person.id,
-                "shared_rosters": shared_rosters,
+                "shared_rosters": {},
                 "project_names": set()
             }
 
         group = grouped_rosters[group_key]
 
-        for shared_roster in group["shared_rosters"]:
+        # Combine shared roster IDs without duplicates.
+        for shared_roster in shared_rosters:
+            group["shared_rosters"][
+                shared_roster.id
+            ] = shared_roster
+
             group["project_names"].add(
                 project_names.get(
                     shared_roster.project_id,
@@ -1143,6 +1184,7 @@ def qc_attendance():
                 )
             )
 
+        # Prefer the selected roster for display.
         if person.project_id in selected_project_ids:
             group["roster"] = person
             group["roster_id"] = person.id
@@ -1156,10 +1198,9 @@ def qc_attendance():
 
     for group in grouped_rosters.values():
 
-        shared_roster_ids = [
-            item.id
-            for item in group["shared_rosters"]
-        ]
+        shared_roster_ids = list(
+            group["shared_rosters"].keys()
+        )
 
         attendance_records = (
             Attendance.query.filter(
@@ -1742,7 +1783,6 @@ def add_cut_time(roster_id):
 
 
 
-
 # =========================================================
 # CSV / ODS PERFORMANCE UPLOAD
 # =========================================================
@@ -1752,12 +1792,16 @@ def add_cut_time(roster_id):
 def upload_csv():
     u = current_user()
 
-    # Get selected projects from the upload form.
+    # -----------------------------------------------------
+    # GET SELECTED PROJECTS
+    # -----------------------------------------------------
+
     submitted_ids = request.form.getlist("project_ids")
 
     # Backward compatibility with the existing single-project form.
     if not submitted_ids:
         single_id = request.form.get("project_id", type=int)
+
         if single_id:
             submitted_ids = [str(single_id)]
 
@@ -1769,10 +1813,16 @@ def upload_csv():
         abort(400)
 
     if not selected_ids:
-        flash("Please select at least one project.", "error")
+        flash(
+            "Please select at least one project.",
+            "error"
+        )
         return redirect(url_for("dashboard"))
 
-    # Enforce project access on the server.
+    # -----------------------------------------------------
+    # VALIDATE PROJECT ACCESS
+    # -----------------------------------------------------
+
     allowed_ids = allowed_project_ids()
 
     if any(pid not in allowed_ids for pid in selected_ids):
@@ -1787,14 +1837,17 @@ def upload_csv():
     if len(selected_projects) != len(selected_ids):
         abort(404)
 
-    projects_by_id = {
-        p.id: p for p in selected_projects
-    }
+    # -----------------------------------------------------
+    # GET UPLOADED FILE
+    # -----------------------------------------------------
 
     f = request.files.get("file")
 
     if not f or not f.filename:
-        flash("Please select a CSV or ODS file.", "error")
+        flash(
+            "Please select a CSV or ODS file.",
+            "error"
+        )
         return redirect(url_for(
             "dashboard",
             project_ids=selected_ids
@@ -1804,22 +1857,35 @@ def upload_csv():
     extension = os.path.splitext(filename)[1].lower()
 
     if extension not in (".csv", ".ods"):
-        flash("Only CSV and ODS files are accepted.", "error")
+        flash(
+            "Only CSV and ODS files are accepted.",
+            "error"
+        )
         return redirect(url_for(
             "dashboard",
             project_ids=selected_ids
         ))
 
     try:
+        # -------------------------------------------------
+        # READ CSV / ODS
+        # -------------------------------------------------
+
         raw_data = f.read()
 
         if not raw_data:
-            raise ValueError("The uploaded file is empty.")
+            raise ValueError(
+                "The uploaded file is empty."
+            )
 
         if extension == ".csv":
             decoded = None
 
-            for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+            for encoding in (
+                "utf-8-sig",
+                "cp1252",
+                "latin-1"
+            ):
                 try:
                     decoded = raw_data.decode(encoding)
                     break
@@ -1827,7 +1893,9 @@ def upload_csv():
                     continue
 
             if decoded is None:
-                raise ValueError("Unable to read CSV encoding.")
+                raise ValueError(
+                    "Unable to read CSV encoding."
+                )
 
             dataframe = pd.read_csv(
                 io.StringIO(decoded),
@@ -1840,11 +1908,15 @@ def upload_csv():
                 engine="odf"
             )
 
-        # Normalize column headers.
+        # -------------------------------------------------
+        # NORMALIZE COLUMN HEADERS
+        # -------------------------------------------------
+
         dataframe.columns = [
             " ".join(
                 unicodedata.normalize(
-                    "NFKC", str(column)
+                    "NFKC",
+                    str(column)
                 ).strip().upper().split()
             )
             for column in dataframe.columns
@@ -1856,9 +1928,15 @@ def upload_csv():
             and "STATUS" not in dataframe.columns
         ):
             dataframe.rename(
-                columns={"PRESENT OR ABSENT": "STATUS"},
+                columns={
+                    "PRESENT OR ABSENT": "STATUS"
+                },
                 inplace=True
             )
+
+        # -------------------------------------------------
+        # VALIDATE REQUIRED COLUMNS
+        # -------------------------------------------------
 
         required = {
             "QC NAME",
@@ -1873,10 +1951,11 @@ def upload_csv():
             raise ValueError(
                 "Missing required column(s): "
                 + ", ".join(sorted(missing))
-                + ". Required columns: QC NAME, MANHOURS, WORKLOAD, DATE."
+                + ". Required columns: "
+                "QC NAME, MANHOURS, WORKLOAD, DATE."
             )
 
-        # Multiple projects require a PROJECT column.
+        # Multiple projects require PROJECT column.
         if (
             len(selected_ids) > 1
             and "PROJECT" not in dataframe.columns
@@ -1887,61 +1966,78 @@ def upload_csv():
                 "project name for every row."
             )
 
-        # Map selected project names to their database records.
+        # -------------------------------------------------
+        # PROJECT LOOKUP
+        # -------------------------------------------------
+
         selected_project_map = {
             normalize_text(project.name): project
             for project in selected_projects
         }
 
         count = 0
-        created_roster = 0
         skipped_rows = 0
         imported_by_project = {}
 
-        # Cache existing performance records during this upload.
+        # Cache existing Performance records.
         performance_cache = {}
 
-        # Track repeated occurrences of the same QC assignment
-        # within the uploaded file.
+        # Track repeated QC ASSIGNED occurrences.
         performance_occurrences = {}
 
         has_assigned_column = (
             "QC ASSIGNED" in dataframe.columns
         )
 
+        # -------------------------------------------------
+        # PROCESS UPLOAD ROWS
+        # -------------------------------------------------
+
         for row_number, (_, record) in enumerate(
             dataframe.iterrows(),
             start=2
         ):
+            # ---------------------------------------------
+            # QC NAME
+            # ---------------------------------------------
+
             qc_value = record.get("QC NAME")
 
             qc_name = (
                 str(qc_value).strip()
-                if pd.notna(qc_value) else ""
+                if pd.notna(qc_value)
+                else ""
             )
 
             if not qc_name:
                 skipped_rows += 1
                 continue
 
-            # Determine the destination project for this row.
+            # ---------------------------------------------
+            # DESTINATION PROJECT
+            # ---------------------------------------------
+
             if "PROJECT" in dataframe.columns:
                 project_value = record.get("PROJECT")
 
                 csv_project = (
                     str(project_value).strip()
-                    if pd.notna(project_value) else ""
+                    if pd.notna(project_value)
+                    else ""
                 )
 
                 if len(selected_ids) > 1:
+
                     if not csv_project:
                         raise ValueError(
                             f"PROJECT is blank on row {row_number} "
                             f"for {qc_name}."
                         )
 
-                    destination_project = selected_project_map.get(
-                        normalize_text(csv_project)
+                    destination_project = (
+                        selected_project_map.get(
+                            normalize_text(csv_project)
+                        )
                     )
 
                     if not destination_project:
@@ -1957,7 +2053,9 @@ def upload_csv():
                     if (
                         csv_project
                         and normalize_text(csv_project)
-                        != normalize_text(destination_project.name)
+                        != normalize_text(
+                            destination_project.name
+                        )
                     ):
                         raise ValueError(
                             f"Project mismatch on row {row_number} "
@@ -1969,13 +2067,17 @@ def upload_csv():
             else:
                 destination_project = selected_projects[0]
 
-            # Validate STATUS.
+            # ---------------------------------------------
+            # VALIDATE STATUS
+            # ---------------------------------------------
+
             if "STATUS" in dataframe.columns:
                 status_value = record.get("STATUS")
 
                 status = (
                     str(status_value).strip().upper()
-                    if pd.notna(status_value) else ""
+                    if pd.notna(status_value)
+                    else ""
                 )
 
                 if status and status not in (
@@ -1988,24 +2090,37 @@ def upload_csv():
                         "Allowed values are PRESENT or ABSENT."
                     )
 
-            # Validate DATE.
+            # ---------------------------------------------
+            # VALIDATE DATE
+            # ---------------------------------------------
+
             try:
-                d = parse_work_date(record.get("DATE"))
+                d = parse_work_date(
+                    record.get("DATE")
+                )
             except ValueError as exc:
                 raise ValueError(
                     f"Row {row_number}, {qc_name}: {exc}"
                 )
 
-            # Validate MANHOURS.
+            # ---------------------------------------------
+            # VALIDATE MANHOURS
+            # ---------------------------------------------
+
             manhours_value = record.get("MANHOURS")
 
             try:
                 mh_text = (
                     str(manhours_value).strip()
-                    if pd.notna(manhours_value) else ""
+                    if pd.notna(manhours_value)
+                    else ""
                 )
 
-                mh = float(mh_text) if mh_text else None
+                mh = (
+                    float(mh_text)
+                    if mh_text
+                    else None
+                )
 
             except (ValueError, TypeError):
                 raise ValueError(
@@ -2013,16 +2128,24 @@ def upload_csv():
                     f"{row_number} for {qc_name}."
                 )
 
-            # Validate WORKLOAD.
+            # ---------------------------------------------
+            # VALIDATE WORKLOAD
+            # ---------------------------------------------
+
             workload_value = record.get("WORKLOAD")
 
             try:
                 wl_text = (
                     str(workload_value).strip()
-                    if pd.notna(workload_value) else ""
+                    if pd.notna(workload_value)
+                    else ""
                 )
 
-                wl = float(wl_text) if wl_text else 0.0
+                wl = (
+                    float(wl_text)
+                    if wl_text
+                    else 0.0
+                )
 
             except (ValueError, TypeError):
                 raise ValueError(
@@ -2031,9 +2154,13 @@ def upload_csv():
                 )
 
             if (
-                (mh is not None and (
-                    not math.isfinite(mh) or mh < 0
-                ))
+                (
+                    mh is not None
+                    and (
+                        not math.isfinite(mh)
+                        or mh < 0
+                    )
+                )
                 or not math.isfinite(wl)
                 or wl < 0
             ):
@@ -2042,34 +2169,40 @@ def upload_csv():
                     f"on row {row_number} for {qc_name}."
                 )
 
-            # QC ASSIGNED.
+            # ---------------------------------------------
+            # QC ASSIGNED
+            # ---------------------------------------------
+
             assigned_value = record.get("QC ASSIGNED")
 
             qc_assigned = (
                 str(assigned_value).strip()
-                if pd.notna(assigned_value) else ""
+                if pd.notna(assigned_value)
+                else ""
             )
 
-            # REMARKS.
+            # ---------------------------------------------
+            # REMARKS
+            # ---------------------------------------------
+
             remarks_value = record.get("REMARKS")
 
             remarks = (
                 str(remarks_value).strip()
-                if pd.notna(remarks_value) else ""
+                if pd.notna(remarks_value)
+                else ""
             )
 
-            # -------------------------------------------------
+            # ---------------------------------------------
             # FIND OR CREATE PERFORMANCE RECORD
-            # -------------------------------------------------
+            # ---------------------------------------------
 
-            # Base identity: project + QC name + work date.
             base_key = (
                 destination_project.id,
                 normalize_text(qc_name),
                 d
             )
 
-            # Load existing records for this project/date once.
             if base_key not in performance_cache:
                 performance_cache[base_key] = (
                     Performance.query
@@ -2081,7 +2214,6 @@ def upload_csv():
                     .all()
                 )
 
-            # Find existing records for this QC.
             matching_records = [
                 existing
                 for existing in performance_cache[base_key]
@@ -2091,7 +2223,6 @@ def upload_csv():
 
             if has_assigned_column:
 
-                # Match by QC ASSIGNED as well.
                 assignment_key = normalize_text(
                     qc_assigned or ""
                 )
@@ -2104,15 +2235,14 @@ def upload_csv():
                     ) == assignment_key
                 ]
 
-                # Track each occurrence of the same assignment
-                # in the uploaded file.
                 occurrence_key = (
                     base_key + (assignment_key,)
                 )
 
                 occurrence_index = (
                     performance_occurrences.get(
-                        occurrence_key, 0
+                        occurrence_key,
+                        0
                     )
                 )
 
@@ -2122,12 +2252,11 @@ def upload_csv():
 
                 if occurrence_index < len(matching_records):
 
-                    # Update the corresponding existing record.
-                    item = matching_records[occurrence_index]
+                    item = matching_records[
+                        occurrence_index
+                    ]
 
                 else:
-
-                    # Create a separate record.
                     item = Performance(
                         project_id=destination_project.id,
                         qc_name=qc_name,
@@ -2139,8 +2268,6 @@ def upload_csv():
 
             else:
 
-                # Preserve the previous behavior when the file
-                # does not contain a QC ASSIGNED column.
                 if matching_records:
                     item = matching_records[0]
 
@@ -2154,47 +2281,33 @@ def upload_csv():
                     db.session.add(item)
                     performance_cache[base_key].append(item)
 
-            # Update performance values.
+            # ---------------------------------------------
+            # UPDATE PERFORMANCE ONLY
+            # ---------------------------------------------
+
             item.manhours = mh
             item.workload = wl
 
-            # Only update optional fields if their columns exist.
             if has_assigned_column:
                 item.qc_assigned = qc_assigned or None
 
             if "REMARKS" in dataframe.columns:
                 item.remarks = remarks or None
 
-            # -------------------------------------------------
-            # CREATE ROSTER ENTRY IF MISSING
-            # -------------------------------------------------
-
-            roster_item = Roster.query.filter_by(
-                project_id=destination_project.id,
-                qc_name=qc_name
-            ).first()
-
-            if not roster_item:
-                db.session.add(
-                    Roster(
-                        project_id=destination_project.id,
-                        qc_name=qc_name
-                    )
-                )
-
-                created_roster += 1
-
             count += 1
 
-            imported_by_project[destination_project.name] = (
+            imported_by_project[
+                destination_project.name
+            ] = (
                 imported_by_project.get(
-                    destination_project.name, 0
+                    destination_project.name,
+                    0
                 ) + 1
             )
 
-        # -----------------------------------------------------
+        # -------------------------------------------------
         # AUDIT LOG
-        # -----------------------------------------------------
+        # -------------------------------------------------
 
         project_summary = "; ".join(
             f"{name}: {rows} rows"
@@ -2208,18 +2321,24 @@ def upload_csv():
             f"{filename} | {project_summary} | "
             f"{count} performance rows (upsert by QC, date, "
             f"and QC assigned) | "
-            f"{created_roster} roster entries created | "
             f"{skipped_rows} blank QC rows skipped"
         )
 
+        # -------------------------------------------------
+        # SAVE
+        # -------------------------------------------------
+
         db.session.commit()
+
+        # -------------------------------------------------
+        # SUCCESS MESSAGE
+        # -------------------------------------------------
 
         flash(
             f"Successfully imported/updated {count} performance rows. "
             f"Projects: {project_summary}. "
-            f"New roster entries: {created_roster}. "
             f"Blank QC rows skipped: {skipped_rows}. "
-            "Attendance was not changed.",
+            "Roster and Attendance were not changed.",
             "success"
         )
 
@@ -2239,6 +2358,7 @@ def upload_csv():
         "dashboard",
         project_ids=selected_ids
     ))
+
 
 
 
