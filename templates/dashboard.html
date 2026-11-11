@@ -1,4 +1,4 @@
-
+```html
 {% extends "base.html" %}
 
 {% block body %}
@@ -118,7 +118,7 @@
 
     <p class="muted">
         {{ present_pct }}% Present · {{ absent_pct }}% Absent.
-        Undertime is counted as present; cut-time is supplemental.
+        Undertime is excluded from the attendance rate; cut-time is supplemental.
     </p>
 </section>
 
@@ -283,7 +283,11 @@
                                 action="{{ url_for('delete_performance', performance_id=r.id) }}"
                                 onsubmit="return confirm('Are you sure you want to delete this performance record?');"
                             >
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input
+                                    type="hidden"
+                                    name="csrf_token"
+                                    value="{{ csrf_token() }}"
+                                >
 
                                 <input
                                     type="hidden"
@@ -325,7 +329,7 @@
 
 
 <!-- QC ATTENDANCE LIST -->
-<section>
+<section class="card qc-attendance-section">
     <div class="section-head">
         <div>
             <p class="eyebrow">TEAM STATUS</p>
@@ -362,205 +366,278 @@
         </form>
     </div>
 
-    <div class="roster">
-        {% for person in roster_groups %}
-        {% set a = person.attendance %}
+    <div class="attendance-date-label">
+        Attendance Date: <strong>{{ day.strftime('%B %d, %Y') }}</strong>
+    </div>
 
-        <article class="person card">
+    <div class="table-wrap">
+        <table class="qc-attendance-table">
+            <thead>
+                <tr>
+                    <th>PROJECT</th>
+                    <th>NAME</th>
+                    <th>STATUS</th>
+                    <th>ACTION</th>
+                </tr>
+            </thead>
 
-            <div class="person-title">
-                <div>
-                    <b>{{ person.qc_name }}</b>
+            <tbody>
+                {% for person in roster_groups %}
+                {% set a = person.attendance %}
 
-                    {% if person.project_label %}
-                    <small>
-                        Projects: {{ person.project_label }}
-                    </small>
-                    {% endif %}
+                <tr>
+                    <!-- PROJECT -->
+                    <td class="attendance-project">
+                        {{ person.project_label or "—" }}
+                    </td>
 
-                    <small>
-                        {{ a.status if a else "NOT SET" }}
+                    <!-- QC NAME -->
+                    <td class="attendance-name">
+                        <strong>{{ person.qc_name|title }}</strong>
 
-                        {% if a and a.leave_type %}
-                            · {{ a.leave_type|title }} Leave
+                        {% if a %}
+                        <small>
+                            Updated:
+                            {{ a.updated_at.strftime('%Y-%m-%d %H:%M') if a.updated_at else '—' }}
+                        </small>
                         {% endif %}
+                    </td>
 
-                        {% if a and a.time_left and a.status == "UNDERTIME" %}
-                            · Time left {{ a.time_left }}
-                        {% endif %}
-                    </small>
-                </div>
+                    <!-- CURRENT STATUS -->
+                    <td class="attendance-current-cell">
+                        {% if a %}
+                        <span class="attendance-current-status">
+                            <span class="dot {{ a.status|lower }}"></span>
 
-                <span class="dot {{ (a.status if a else 'NONE')|lower }}"></span>
-            </div>
+                            <span>
+                                {{ a.status }}
 
+                                {% if a.leave_type and a.status == 'LEAVE' %}
+                                    · {{ a.leave_type|title }}
+                                {% endif %}
 
-            <!-- UPDATE ATTENDANCE -->
-            <form
-                method="post"
-                action="{{ url_for('update_attendance', roster_id=person.roster_id) }}"
-                class="inline attendance-form"
-            >
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-                <input
-                    type="hidden"
-                    name="work_date"
-                    value="{{ day.isoformat() }}"
-                >
-
-                {% for project_id in selected_project_ids %}
-                <input
-                    type="hidden"
-                    name="project_ids"
-                    value="{{ project_id }}"
-                >
-                {% endfor %}
-
-                <select name="status" class="attendance-status">
-                    <option value="PRESENT" {% if a and a.status == 'PRESENT' %}selected{% endif %}>
-                        PRESENT
-                    </option>
-
-                    <option value="ABSENT" {% if a and a.status == 'ABSENT' %}selected{% endif %}>
-                        ABSENT
-                    </option>
-
-                    <option value="UNDERTIME" {% if a and a.status == 'UNDERTIME' %}selected{% endif %}>
-                        UNDERTIME
-                    </option>
-
-                    <option value="LEAVE" {% if a and a.status == 'LEAVE' %}selected{% endif %}>
-                        LEAVE
-                    </option>
-                </select>
-
-                <!-- LEAVE TYPE -->
-                <div
-                    class="leave-type-group"
-                    style="display: {% if a and a.status == 'LEAVE' %}block{% else %}none{% endif %};"
-                >
-                    <select
-                        name="leave_type"
-                        class="leave-type-select"
-                        {% if a and a.status == 'LEAVE' %}required{% endif %}
-                    >
-                        <option value="">Select Leave Type</option>
-
-                        <option value="VACATION" {% if a and a.leave_type == 'VACATION' %}selected{% endif %}>
-                            Vacation
-                        </option>
-
-                        <option value="SICK" {% if a and a.leave_type == 'SICK' %}selected{% endif %}>
-                            Sick
-                        </option>
-
-                        <option value="MATERNITY" {% if a and a.leave_type == 'MATERNITY' %}selected{% endif %}>
-                            Maternity
-                        </option>
-                    </select>
-                </div>
-
-                <!-- TIME LEFT: UNDERTIME ONLY -->
-                <input
-                    name="time_left"
-                    type="time"
-                    class="time-left-input"
-                    placeholder="Time left"
-                    value="{{ a.time_left if a and a.time_left else '' }}"
-                    style="display: {% if a and a.status == 'UNDERTIME' %}block{% else %}none{% endif %};"
-                >
-
-                <button type="submit" class="small">
-                    Save
-                </button>
-            </form>
-
-
-            <!-- CUT-TIME -->
-            <form
-                method="post"
-                action="{{ url_for('add_cut_time', roster_id=person.roster_id) }}"
-                class="inline cut"
-            >
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-
-                <input
-                    type="hidden"
-                    name="work_date"
-                    value="{{ day.isoformat() }}"
-                >
-
-                {% for project_id in selected_project_ids %}
-                <input
-                    type="hidden"
-                    name="project_ids"
-                    value="{{ project_id }}"
-                >
-                {% endfor %}
-
-                <input type="time" name="time_out" required>
-                <input type="time" name="time_in" required>
-
-                <button type="submit" class="small secondary">
-                    + Cut-time
-                </button>
-            </form>
-
-
-            <!-- CUT-TIME HISTORY -->
-            <div class="cut-time-history">
-                <b>Cut-Time History</b>
-
-                {% if person.cut_times %}
-                    {% for ct in person.cut_times %}
-                    <div class="cut-time-entry">
-                        <span>
-                            OUT: {{ ct.time_out }}
-                            – IN: {{ ct.time_in }}
+                                {% if a.time_left and a.status == 'UNDERTIME' %}
+                                    · Time left {{ a.time_left }}
+                                {% endif %}
+                            </span>
                         </span>
+                        {% else %}
+                            <span class="muted">Not Set</span>
+                        {% endif %}
+                    </td>
 
-                        <strong>
-                            {{ ct.duration_minutes }} minutes
-                        </strong>
-                    </div>
-                    {% endfor %}
+                    <!-- ACTION -->
+                    <td class="attendance-action-cell">
 
-                    <div class="cut-time-total">
-                        <span>Total Cut-Time</span>
+                        <!-- ATTENDANCE UPDATE -->
+                        <form
+                            method="post"
+                            action="{{ url_for('update_attendance', roster_id=person.roster_id) }}"
+                            class="attendance-form"
+                        >
+                            <input
+                                type="hidden"
+                                name="csrf_token"
+                                value="{{ csrf_token() }}"
+                            >
 
-                        <strong>
-                            {{ person.total_cut_time }} minutes
-                        </strong>
-                    </div>
+                            <input
+                                type="hidden"
+                                name="work_date"
+                                value="{{ day.isoformat() }}"
+                            >
+
+                            {% for project_id in selected_project_ids %}
+                            <input
+                                type="hidden"
+                                name="project_ids"
+                                value="{{ project_id }}"
+                            >
+                            {% endfor %}
+
+                            <div class="attendance-action-controls">
+                                <select
+                                    name="status"
+                                    class="attendance-status"
+                                    required
+                                >
+                                    <option value="" disabled
+                                        {% if not a %}selected{% endif %}>
+                                        Select Status
+                                    </option>
+
+                                    <option value="PRESENT"
+                                        {% if a and a.status == 'PRESENT' %}selected{% endif %}>
+                                        PRESENT
+                                    </option>
+
+                                    <option value="ABSENT"
+                                        {% if a and a.status == 'ABSENT' %}selected{% endif %}>
+                                        ABSENT
+                                    </option>
+
+                                    <option value="UNDERTIME"
+                                        {% if a and a.status == 'UNDERTIME' %}selected{% endif %}>
+                                        UNDERTIME
+                                    </option>
+
+                                    <option value="CUT-TIME">
+                                        CUT-TIME
+                                    </option>
+
+                                    <option value="LEAVE"
+                                        {% if a and a.status == 'LEAVE' %}selected{% endif %}>
+                                        LEAVE
+                                    </option>
+                                </select>
+
+                                <button
+                                    type="submit"
+                                    class="small attendance-save-btn"
+                                >
+                                    Save
+                                </button>
+                            </div>
+
+                            <!-- LEAVE TYPE -->
+                            <div
+                                class="leave-type-group"
+                                style="display: {% if a and a.status == 'LEAVE' %}block{% else %}none{% endif %};"
+                            >
+                                <select
+                                    name="leave_type"
+                                    class="leave-type-select"
+                                    {% if a and a.status == 'LEAVE' %}required{% endif %}
+                                >
+                                    <option value="">Select Leave Type</option>
+
+                                    <option value="VACATION"
+                                        {% if a and a.leave_type == 'VACATION' %}selected{% endif %}>
+                                        Vacation
+                                    </option>
+
+                                    <option value="SICK"
+                                        {% if a and a.leave_type == 'SICK' %}selected{% endif %}>
+                                        Sick
+                                    </option>
+
+                                    <option value="MATERNITY"
+                                        {% if a and a.leave_type == 'MATERNITY' %}selected{% endif %}>
+                                        Maternity
+                                    </option>
+                                </select>
+                            </div>
+
+                            <!-- TIME LEFT -->
+                            <div
+                                class="time-left-group"
+                                style="display: {% if a and a.status == 'UNDERTIME' %}block{% else %}none{% endif %};"
+                            >
+                                <input
+                                    name="time_left"
+                                    type="time"
+                                    class="time-left-input"
+                                    value="{{ a.time_left if a and a.time_left else '' }}"
+                                    {% if a and a.status == 'UNDERTIME' %}required{% endif %}
+                                >
+                            </div>
+                        </form>
+
+                        <!-- CUT-TIME INPUTS -->
+                        <div class="cut-time-panel" style="display:none;">
+                            <form
+                                method="post"
+                                action="{{ url_for('add_cut_time', roster_id=person.roster_id) }}"
+                                class="cut-time-form"
+                            >
+                                <input
+                                    type="hidden"
+                                    name="csrf_token"
+                                    value="{{ csrf_token() }}"
+                                >
+
+                                <input
+                                    type="hidden"
+                                    name="work_date"
+                                    value="{{ day.isoformat() }}"
+                                >
+
+                                {% for project_id in selected_project_ids %}
+                                <input
+                                    type="hidden"
+                                    name="project_ids"
+                                    value="{{ project_id }}"
+                                >
+                                {% endfor %}
+
+                                <div class="cut-time-inputs">
+                                    <label>
+                                        OUT
+                                        <input type="time" name="time_out" required>
+                                    </label>
+
+                                    <label>
+                                        IN
+                                        <input type="time" name="time_in" required>
+                                    </label>
+
+                                    <button type="submit" class="small secondary">
+                                        Save Cut-Time
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <!-- CUT-TIME HISTORY -->
+                        <details class="cut-time-history">
+                            <summary>
+                                Cut-Time History
+                                <span>({{ person.cut_times|length }})</span>
+                            </summary>
+
+                            {% if person.cut_times %}
+                                {% for ct in person.cut_times %}
+                                <div class="cut-time-entry">
+                                    <span>
+                                        OUT: {{ ct.time_out }}
+                                        – IN: {{ ct.time_in }}
+                                    </span>
+
+                                    <strong>
+                                        {{ ct.duration_minutes }} minutes
+                                    </strong>
+                                </div>
+                                {% endfor %}
+
+                                <div class="cut-time-total">
+                                    <span>Total Cut-Time</span>
+                                    <strong>{{ person.total_cut_time }} minutes</strong>
+                                </div>
+                            {% else %}
+                                <small class="muted">
+                                    No cut-time sessions for this date.
+                                </small>
+                            {% endif %}
+                        </details>
+
+                    </td>
+                </tr>
+
                 {% else %}
-                    <small class="muted">
-                        No cut-time sessions for this date.
-                    </small>
-                {% endif %}
-            </div>
-
-
-            {% if a %}
-            <small class="muted">
-                Last updated
-                {{ a.updated_at.strftime('%Y-%m-%d %H:%M') if a.updated_at else '—' }}
-            </small>
-            {% endif %}
-
-        </article>
-
-        {% else %}
-        <div class="card empty">
-            No QC roster yet. Admin can add QC members under Roster.
-        </div>
-        {% endfor %}
+                <tr>
+                    <td colspan="4" class="empty">
+                        No QC roster yet. Admin can add QC members under Roster.
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
 </section>
 
 
-<!-- REMEMBER SCROLL POSITION AFTER SAVE -->
 <script>
+// REMEMBER SCROLL POSITION AFTER SAVE
 document.querySelectorAll('form[method="post"]').forEach(function(form) {
     form.addEventListener('submit', function() {
         sessionStorage.setItem(
@@ -583,32 +660,65 @@ window.addEventListener('pageshow', function() {
 });
 
 
-// SHOW / HIDE ATTENDANCE FIELDS
+// SHOW / HIDE ATTENDANCE FIELDS AND CUT-TIME
 document.querySelectorAll('.attendance-form').forEach(function(form) {
     const statusSelect = form.querySelector('.attendance-status');
+    const saveButton = form.querySelector('.attendance-save-btn');
+
     const leaveGroup = form.querySelector('.leave-type-group');
     const leaveSelect = form.querySelector('.leave-type-select');
+
+    const timeLeftGroup = form.querySelector('.time-left-group');
     const timeLeftInput = form.querySelector('.time-left-input');
 
+    const attendanceRow = form.closest('tr');
+    const cutTimePanel = attendanceRow.querySelector('.cut-time-panel');
+
     function toggleAttendanceFields() {
-        if (statusSelect.value === 'LEAVE') {
-            leaveGroup.style.display = 'block';
-            leaveSelect.required = true;
-        } else {
-            leaveGroup.style.display = 'none';
-            leaveSelect.required = false;
+        const status = statusSelect.value;
+
+        // LEAVE
+        leaveGroup.style.display =
+            status === 'LEAVE' ? 'block' : 'none';
+
+        leaveSelect.required = status === 'LEAVE';
+
+        if (status !== 'LEAVE') {
             leaveSelect.value = '';
         }
 
-        if (statusSelect.value === 'UNDERTIME') {
-            timeLeftInput.style.display = 'block';
-        } else {
-            timeLeftInput.style.display = 'none';
+        // UNDERTIME
+        timeLeftGroup.style.display =
+            status === 'UNDERTIME' ? 'block' : 'none';
+
+        timeLeftInput.required = status === 'UNDERTIME';
+
+        if (status !== 'UNDERTIME') {
             timeLeftInput.value = '';
         }
+
+        // CUT-TIME
+        const isCutTime = status === 'CUT-TIME';
+
+        cutTimePanel.style.display =
+            isCutTime ? 'block' : 'none';
+
+        saveButton.style.display =
+            isCutTime ? 'none' : 'inline-block';
+
+        saveButton.disabled = isCutTime;
     }
 
     statusSelect.addEventListener('change', toggleAttendanceFields);
+
+    // PREVENT CUT-TIME FROM BEING SAVED AS ATTENDANCE
+    form.addEventListener('submit', function(event) {
+        if (statusSelect.value === 'CUT-TIME') {
+            event.preventDefault();
+        }
+    });
+
+    // INITIALIZE
     toggleAttendanceFields();
 });
 
@@ -627,7 +737,9 @@ function updateProjectSelection() {
     const checkedCount = checkedBoxes.length;
     const totalCount = projectCheckboxes.length;
 
-    if (checkedCount === 0 || checkedCount === totalCount) {
+    if (checkedCount === 0) {
+        projectSelectionLabel.textContent = 'No Project Selected';
+    } else if (checkedCount === totalCount) {
         projectSelectionLabel.textContent = 'All Projects';
     } else if (checkedCount === 1) {
         projectSelectionLabel.textContent =
@@ -646,10 +758,14 @@ function updateProjectSelection() {
     }
 }
 
+
+// INDIVIDUAL PROJECT CHECKBOX
 projectCheckboxes.forEach(function(checkbox) {
     checkbox.addEventListener('change', updateProjectSelection);
 });
 
+
+// SELECT ALL CHECKBOX
 if (selectAllProjects) {
     selectAllProjects.addEventListener('change', function() {
         projectCheckboxes.forEach(function(checkbox) {
@@ -660,20 +776,29 @@ if (selectAllProjects) {
     });
 }
 
-// If no project is selected when Apply is clicked,
-// select all projects before submitting.
-document.querySelector('.filters').addEventListener('submit', function() {
-    const checkedCount = document.querySelectorAll(
-        '.project-checkbox:checked'
-    ).length;
 
-    if (checkedCount === 0) {
-        projectCheckboxes.forEach(function(checkbox) {
-            checkbox.checked = true;
-        });
-    }
-});
+// APPLY PROJECT FILTER
+const projectFilterForm = document.querySelector('.filters');
 
+if (projectFilterForm) {
+    projectFilterForm.addEventListener('submit', function() {
+        const checkedCount = Array.from(projectCheckboxes)
+            .filter(checkbox => checkbox.checked).length;
+
+        // If none selected, automatically select all.
+        if (checkedCount === 0) {
+            projectCheckboxes.forEach(function(checkbox) {
+                checkbox.checked = true;
+            });
+        }
+
+        // Update the displayed project label before submission.
+        updateProjectSelection();
+    });
+}
+
+
+// INITIAL DISPLAY
 updateProjectSelection();
 </script>
 
@@ -697,6 +822,7 @@ updateProjectSelection();
     background: #15803d;
     color: white;
 }
+
 
 /* EXPORT DATE FILTER */
 .export-filter {
@@ -727,6 +853,8 @@ updateProjectSelection();
     font-family: inherit;
 }
 
+
+/* PROJECT DROPDOWN */
 .project-dropdown {
     position: relative;
     min-width: 200px;
@@ -787,6 +915,8 @@ updateProjectSelection();
     font-weight: 600;
 }
 
+
+/* QC PERFORMANCE TITLE */
 .qc-performance-title {
     font-family: inherit;
     font-size: 22px;
@@ -795,18 +925,24 @@ updateProjectSelection();
     letter-spacing: normal;
 }
 
+
 /* CUT-TIME HISTORY */
 .cut-time-history {
-    margin-top: 12px;
-    padding: 12px;
+    margin-top: 10px;
+    padding: 9px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 7px;
     background: var(--panel);
+    font-size: 12px;
 }
 
-.cut-time-history > b {
-    display: block;
-    margin-bottom: 10px;
+.cut-time-history summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.cut-time-history summary span {
+    color: var(--muted);
 }
 
 .cut-time-entry {
@@ -832,6 +968,151 @@ updateProjectSelection();
     font-size: 14px;
     font-weight: 700;
 }
+
+
+/* QC ATTENDANCE TABLE */
+.qc-attendance-section {
+    margin-top: 20px;
+}
+
+.attendance-date-label {
+    margin-bottom: 14px;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.qc-attendance-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.qc-attendance-table th {
+    text-align: left;
+    padding: 13px 12px;
+    white-space: nowrap;
+}
+
+.qc-attendance-table td {
+    padding: 13px 12px;
+    vertical-align: top;
+    border-top: 1px solid var(--line);
+}
+
+.attendance-project {
+    min-width: 130px;
+    font-weight: 600;
+}
+
+.attendance-name {
+    min-width: 160px;
+}
+
+.attendance-name strong {
+    display: block;
+}
+
+.attendance-name small {
+    display: block;
+    margin-top: 5px;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+
+/* ATTENDANCE CURRENT STATUS */
+.attendance-current-cell {
+    min-width: 130px;
+}
+
+.attendance-current-cell .attendance-current-status {
+    margin-top: 0;
+}
+
+
+/* ATTENDANCE ACTION */
+.attendance-action-cell {
+    min-width: 190px;
+    vertical-align: top;
+}
+
+.attendance-action-controls {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+}
+
+.attendance-action-controls select {
+    width: 100%;
+    min-width: 150px;
+}
+
+.attendance-action-controls .attendance-save-btn {
+    width: 100%;
+}
+
+.attendance-save-btn {
+    white-space: nowrap;
+}
+
+.leave-type-group,
+.time-left-group {
+    margin-top: 8px;
+}
+
+.leave-type-group select,
+.time-left-group input {
+    width: 100%;
+}
+
+.cut-time-panel {
+    margin-top: 10px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+}
+
+.cut-time-inputs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: 8px;
+}
+
+.cut-time-inputs label {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.cut-time-inputs input {
+    min-width: 110px;
+}
+
+.attendance-current-status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 9px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+
+/* MOBILE */
+@media (max-width: 700px) {
+    .qc-attendance-table {
+        min-width: 600px;
+    }
+
+    .attendance-action-controls {
+        flex-wrap: wrap;
+    }
+}
 </style>
 
 {% endblock %}
+```
