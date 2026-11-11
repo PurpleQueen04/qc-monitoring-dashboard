@@ -36,6 +36,7 @@
     {% if current_user %}
     <nav>
         <a href="{{ url_for('dashboard') }}">Dashboard</a>
+        <a href="{{ url_for('qc_attendance') }}">QC Attendance</a>
 
         {% if current_user.role == 'ADMIN' %}
         <a href="{{ url_for('projects_admin') }}">Projects</a>
