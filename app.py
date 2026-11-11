@@ -484,8 +484,28 @@ def get_shared_rosters_for_actor(roster):
     # -----------------------------------------------------
 
     if not roster.qc_user_id:
-        return [roster]
 
+        normalized_name = " ".join(
+            (roster.qc_name or "").split()
+        ).casefold()
+
+        matching_rosters = (
+            Roster.query.filter(
+                Roster.project_id == roster.project_id,
+                Roster.qc_user_id.is_(None)
+            ).order_by(
+                Roster.id
+            ).all()
+        )
+
+        return [
+            item
+            for item in matching_rosters
+            if " ".join(
+                (item.qc_name or "").split()
+            ).casefold() == normalized_name
+        ]
+        
     # -----------------------------------------------------
     # GET THE QC ACCOUNT
     # -----------------------------------------------------
@@ -1145,18 +1165,25 @@ def qc_attendance():
     for person in selected_rosters:
 
         if person.qc_user_id:
+            # Linked QC accounts are grouped by account ID.
             group_key = f"user:{person.qc_user_id}"
+
         else:
-            # Keep unlinked legacy records separate.
-            group_key = f"roster:{person.id}"
+            # Group unlinked legacy roster records
+            # with the same normalized name in the same project.
+            normalized_name = " ".join(
+                (person.qc_name or "").split()
+            ).casefold()
+
+            group_key = (
+                f"legacy:{person.project_id}:{normalized_name}"
+            )
 
         shared_rosters = get_shared_rosters_for_actor(
             person
         )
 
         # Do not bypass QC assignment validation.
-        # Unlinked legacy rosters are already handled
-        # by the helper and return [person].
         if not shared_rosters:
             continue
 
@@ -1171,7 +1198,7 @@ def qc_attendance():
 
         group = grouped_rosters[group_key]
 
-        # Combine shared roster IDs without duplicates.
+        # Combine all roster records without duplicates.
         for shared_roster in shared_rosters:
             group["shared_rosters"][
                 shared_roster.id
@@ -1189,6 +1216,7 @@ def qc_attendance():
             group["roster"] = person
             group["roster_id"] = person.id
             group["qc_name"] = person.qc_name
+
 
     # -----------------------------------------------------
     # LOAD SHARED ATTENDANCE AND CUT-TIME HISTORY
