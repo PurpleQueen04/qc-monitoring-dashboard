@@ -414,6 +414,10 @@
 
                                 {% if a.leave_type and a.status == 'LEAVE' %}
                                     · {{ a.leave_type|title }}
+
+                                    {% if a.leave_type == 'OTHERS' and a.leave_reason %}
+                                        — {{ a.leave_reason }}
+                                    {% endif %}
                                 {% endif %}
 
                                 {% if a.time_left and a.status == 'UNDERTIME' %}
@@ -525,7 +529,28 @@
                                         {% if a and a.leave_type == 'MATERNITY' %}selected{% endif %}>
                                         Maternity
                                     </option>
+
+                                    <option value="OTHERS"
+                                        {% if a and a.leave_type == 'OTHERS' %}selected{% endif %}>
+                                        Others
+                                    </option>
                                 </select>
+
+                                <!-- OTHER LEAVE REASON -->
+                                <div
+                                    class="leave-reason-group"
+                                    style="display: {% if a and a.status == 'LEAVE' and a.leave_type == 'OTHERS' %}block{% else %}none{% endif %};"
+                                >
+                                    <input
+                                        type="text"
+                                        name="leave_reason"
+                                        class="leave-reason-input"
+                                        maxlength="255"
+                                        placeholder="Enter reason for leave..."
+                                        value="{{ a.leave_reason if a and a.leave_reason else '' }}"
+                                        {% if a and a.status == 'LEAVE' and a.leave_type == 'OTHERS' %}required{% endif %}
+                                    >
+                                </div>
                             </div>
 
                             <!-- TIME LEFT -->
@@ -668,6 +693,9 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
     const leaveGroup = form.querySelector('.leave-type-group');
     const leaveSelect = form.querySelector('.leave-type-select');
 
+    const leaveReasonGroup = form.querySelector('.leave-reason-group');
+    const leaveReasonInput = form.querySelector('.leave-reason-input');
+
     const timeLeftGroup = form.querySelector('.time-left-group');
     const timeLeftInput = form.querySelector('.time-left-input');
 
@@ -685,6 +713,20 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
 
         if (status !== 'LEAVE') {
             leaveSelect.value = '';
+        }
+
+        // OTHER LEAVE REASON
+        const isOtherLeave =
+            status === 'LEAVE' &&
+            leaveSelect.value === 'OTHERS';
+
+        leaveReasonGroup.style.display =
+            isOtherLeave ? 'block' : 'none';
+
+        leaveReasonInput.required = isOtherLeave;
+
+        if (!isOtherLeave) {
+            leaveReasonInput.value = '';
         }
 
         // UNDERTIME
@@ -708,6 +750,22 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
 
         saveButton.disabled = isCutTime;
     }
+
+    // LEAVE TYPE CHANGE
+    leaveSelect.addEventListener('change', function() {
+        const isOtherLeave =
+            statusSelect.value === 'LEAVE' &&
+            leaveSelect.value === 'OTHERS';
+
+        leaveReasonGroup.style.display =
+            isOtherLeave ? 'block' : 'none';
+
+        leaveReasonInput.required = isOtherLeave;
+
+        if (!isOtherLeave) {
+            leaveReasonInput.value = '';
+        }
+    });
 
     statusSelect.addEventListener('change', toggleAttendanceFields);
 
@@ -1063,6 +1121,16 @@ updateProjectSelection();
 .leave-type-group select,
 .time-left-group input {
     width: 100%;
+}
+
+/* OTHER LEAVE REASON */
+.leave-reason-group {
+    margin-top: 8px;
+}
+
+.leave-reason-input {
+    width: 100%;
+    box-sizing: border-box;
 }
 
 .cut-time-panel {
