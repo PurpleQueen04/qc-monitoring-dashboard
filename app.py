@@ -3531,11 +3531,14 @@ def roster_admin():
 @admin_required
 def delete_roster_qc():
     qc_name = " ".join(request.form.get("qc_name", "").split())
+
     if not qc_name:
         abort(400)
 
     matching_rosters = [
-        item for item in Roster.query.filter(Roster.active.is_(True)).all()
+        item for item in Roster.query.filter(
+            Roster.active.is_(True)
+        ).all()
         if normalize_text(item.qc_name) == normalize_text(qc_name)
     ]
 
@@ -3552,13 +3555,16 @@ def delete_roster_qc():
         f"Project assignments: {len(matching_rosters)} | "
         "Historical Attendance and Cut-Time records retained."
     )
+
     db.session.commit()
+
     flash(
         f"{qc_name} has been removed from the active QC roster. "
         "Historical records were retained.",
         "success"
     )
-    return redirect(url_for("roster_admin"))
+
+    return redirect(url_for("roster_admin", restore_position=1))
 
 
 
