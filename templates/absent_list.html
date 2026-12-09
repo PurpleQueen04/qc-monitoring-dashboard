@@ -63,6 +63,7 @@
             <th>NAME</th>
             <th>DATE</th>
             <th class="rate-column">ABSENT RATE</th>
+            <th>ACTIONS</th>
         </tr>
     </thead>
 
@@ -71,21 +72,29 @@
         <tr>
             <td>{{ record.project }}</td>
             <td>{{ record.name|title }}</td>
-            <td>{{ record.date }}</td>
-
+            <td>
+                {{ record.date.strftime("%Y-%m-%d") }}
+                {% if record.status == "LEAVE" %}
+                    <span class="leave-label">LEAVE - {{ record.leave_type or "UNSPECIFIED" }}</span>
+                {% endif %}
+            </td>
             <td class="rate-column">
-                <span class="rate-value
-                    {% if record.absent_rate > 0 %}
-                        rate-warning
-                    {% endif %}
-                ">
-                    {{ "%.2f"|format(record.absent_rate) }}%
-                </span>
+                <span class="rate-value rate-warning">{{ "%.2f"|format(record.absent_rate) }}%</span>
+            </td>
+            <td class="action-cell">
+                <a class="btn btn-edit" href="{{ url_for('edit_absent_record', attendance_id=record.id, return_from=start_date.isoformat(), return_to=end_date.isoformat()) }}">EDIT</a>
+                <form method="POST" action="{{ url_for('delete_absent_record', attendance_id=record.id) }}"
+                      onsubmit="return confirm('Delete this individual absence record? This action cannot be undone.');">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="return_from" value="{{ start_date.isoformat() }}">
+                    <input type="hidden" name="return_to" value="{{ end_date.isoformat() }}">
+                    <button type="submit" class="btn btn-delete">DELETE</button>
+                </form>
             </td>
         </tr>
         {% else %}
         <tr>
-            <td colspan="4" class="empty-state">
+            <td colspan="5" class="empty-state">
                 No attendance records found for this date range.
             </td>
         </tr>
@@ -98,6 +107,12 @@
 </div>
 
 <style>
+.action-cell { white-space: nowrap; }
+.action-cell form { display: inline; }
+.btn-edit, .btn-delete { display: inline-block; border: 0; border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 12px; font-weight: 700; text-decoration: none; cursor: pointer; }
+.btn-edit { background: rgba(67, 197, 158, .16); color: #43c59e; }
+.btn-delete { background: rgba(220, 80, 80, .14); color: #dc6b6b; margin-left: 5px; }
+.leave-label { display: inline-block; margin-left: 5px; color: var(--muted); font-size: 12px; }
 .absent-card {
     padding: 22px;
 }
