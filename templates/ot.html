@@ -146,9 +146,9 @@
 
         <div>
             <label>Project</label>
-            <select name="project_id" required>
+            <select name="project_id">
                 {% if is_admin %}
-                <option value="">All Projects</option>
+                <option value="" {% if not selected_project %}selected{% endif %}>All Projects</option>
                 {% endif %}
 
                 {% for p in projects %}
