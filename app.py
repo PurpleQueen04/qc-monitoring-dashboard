@@ -3525,129 +3525,145 @@ def users():
 def absent_list():
     today = now_ph().date()
     first_day = today.replace(day=1)
-
     from_value = request.args.get("from_date", "")
     to_value = request.args.get("to_date", "")
 
     try:
-        start_date = (
-            date.fromisoformat(from_value)
-            if from_value else first_day
-        )
-        end_date = (
-            date.fromisoformat(to_value)
-            if to_value else today
-        )
-
+        start_date = date.fromisoformat(from_value) if from_value else first_day
+        end_date = date.fromisoformat(to_value) if to_value else today
         if start_date > end_date:
             raise ValueError()
-
     except ValueError:
-        flash(
-            "Invalid date range. Please select valid dates.",
-            "error"
-        )
-        start_date = first_day
-        end_date = today
+        flash("Invalid date range. Please select valid dates.", "error")
+        start_date, end_date = first_day, today
 
     attendance_rows = (
-        db.session.query(
-            Roster.qc_name,
-            Project.name.label("project_name"),
-            Attendance.work_date,
-            Attendance.status,
-            Attendance.leave_type
-        )
+        db.session.query(Attendance, Roster.qc_name, Project.name.label("project_name"))
         .join(Roster, Attendance.roster_id == Roster.id)
         .join(Project, Attendance.project_id == Project.id)
-        .filter(
-            Attendance.work_date >= start_date,
-            Attendance.work_date <= end_date
-        )
-        .order_by(
-            Project.name,
-            Roster.qc_name,
-            Attendance.work_date
-        )
+        .filter(Attendance.work_date >= start_date, Attendance.work_date <= end_date)
+        .order_by(Project.name, Roster.qc_name, Attendance.work_date)
         .all()
     )
 
     summary = {}
-
-    for row in attendance_rows:
-        status = (row.status or "").strip().upper()
-
-        key = (
-            normalize_text(row.qc_name),
-            normalize_text(row.project_name)
-        )
-
-        if key not in summary:
-            summary[key] = {
-                "name": row.qc_name,
-                "project": row.project_name,
-                "total_days": 0,
-                "absent_days": 0,
-                "absent_dates": []
-            }
-
-        # PRESENT, ABSENT, and LEAVE are included
-        # in the attendance-day denominator.
-        # UNDERTIME is excluded.
+    for attendance, qc_name, project_name in attendance_rows:
+        status = (attendance.status or "").strip().upper()
+        key = (normalize_text(qc_name), normalize_text(project_name))
+        summary.setdefault(key, {"total_days": 0, "absent_days": 0})
         if status in ("PRESENT", "ABSENT", "LEAVE"):
             summary[key]["total_days"] += 1
-
-        # ABSENT and LEAVE both count as absences.
         if status in ("ABSENT", "LEAVE"):
             summary[key]["absent_days"] += 1
 
-            date_label = row.work_date.strftime("%Y-%m-%d")
-
-            if status == "LEAVE":
-                leave_type = (
-                    row.leave_type or "UNSPECIFIED"
-                ).upper()
-
-                date_label += f" (LEAVE - {leave_type})"
-
-            summary[key]["absent_dates"].append(date_label)
-
     records = []
-
-    for item in summary.values():
-        total_days = item["total_days"]
-        absent_days = item["absent_days"]
-
-        if absent_days == 0:
+    for attendance, qc_name, project_name in attendance_rows:
+        status = (attendance.status or "").strip().upper()
+        if status not in ("ABSENT", "LEAVE"):
             continue
-
-        absent_rate = (
-            absent_days / total_days * 100
-            if total_days else 0
-        )
-
+        totals = summary[(normalize_text(qc_name), normalize_text(project_name))]
+        absent_rate = totals["absent_days"] / totals["total_days"] * 100 if totals["total_days"] else 0
         records.append({
-            "name": item["name"],
-            "project": item["project"],
-            "date": ", ".join(item["absent_dates"]),
+            "id": attendance.id,
+            "name": qc_name,
+            "project": project_name,
+            "date": attendance.work_date,
+            "status": status,
+            "leave_type": attendance.leave_type,
             "absent_rate": round(absent_rate, 2)
         })
 
-    records.sort(
-        key=lambda x: (
-            -x["absent_rate"],
-            x["name"].lower()
-        )
-    )
-
-    return render_template(
-        "absent_list.html",
-        records=records,
-        start_date=start_date,
-        end_date=end_date
-    )
+    records.sort(key=lambda item: (-item["absent_rate"], item["name"].casefold(), item["date"]))
+    return render_template("absent_list.html", records=records, start_date=start_date, end_date=end_date)
 
 
+@app.route("/admin/absent-list/<int:attendance_id>/edit", methods=["GET", "POST"])
+@login_required
+@admin_required
+def edit_absent_record(attendance_id):
+    record = db.session.get(Attendance, attendance_id)
+    if not record:
+        abort(404)
+    roster = db.session.get(Roster, record.roster_id)
+    project = db.session.get(Project, record.project_id)
+    if not roster or not project:
+        abort(404)
+
+    return_from = request.values.get("return_from", "")
+    return_to = request.values.get("return_to", "")
+
+    def edit_page_redirect():
+        return redirect(url_for("edit_absent_record", attendance_id=record.id,
+                                return_from=return_from, return_to=return_to))
+
+    if request.method == "POST":
+        status = request.form.get("status", "").strip().upper()
+        leave_type = request.form.get("leave_type", "").strip().upper()
+        leave_reason = request.form.get("leave_reason", "").strip()
+
+        if status not in ("ABSENT", "LEAVE"):
+            flash("Select a valid absence status.", "error")
+            return edit_page_redirect()
+        if status == "LEAVE":
+            if leave_type not in ("VACATION", "SICK", "MATERNITY", "OTHERS"):
+                flash("Select a valid leave type.", "error")
+                return edit_page_redirect()
+            if len(leave_reason) > 255:
+                flash("Leave reason must not exceed 255 characters.", "error")
+                return edit_page_redirect()
+        else:
+            leave_type = None
+            leave_reason = None
+
+        old_status, old_leave_type = record.status, record.leave_type
+        record.status = status
+        record.leave_type = leave_type
+        record.leave_reason = leave_reason
+        record.updated_by = current_user().id
+        audit("ABSENT_RECORD_UPDATE",
+              f"Attendance #{record.id} | {roster.qc_name} | {project.name} | {record.work_date} | "
+              f"Old: {old_status}/{old_leave_type or '-'} | New: {status}/{leave_type or '-'}")
+        try:
+            db.session.commit()
+            flash("Absence record updated successfully.", "success")
+            return redirect(url_for("absent_list", from_date=return_from, to_date=return_to))
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Failed to update absence record.")
+            flash("Unable to update absence record. No changes were saved.", "error")
+
+    return render_template("absent_edit.html", record=record, roster=roster, project=project,
+                           return_from=return_from, return_to=return_to)
+
+
+@app.post("/admin/absent-list/<int:attendance_id>/delete")
+@login_required
+@admin_required
+def delete_absent_record(attendance_id):
+    record = db.session.get(Attendance, attendance_id)
+    if not record:
+        abort(404)
+    return_from = request.form.get("return_from", "")
+    return_to = request.form.get("return_to", "")
+
+    if CutTime.query.filter_by(attendance_id=record.id).count():
+        flash("This record has linked Cut-Time history and cannot be deleted. Edit its status instead to preserve the historical record.", "error")
+        return redirect(url_for("absent_list", from_date=return_from, to_date=return_to))
+
+    roster = db.session.get(Roster, record.roster_id)
+    project = db.session.get(Project, record.project_id)
+    audit("ABSENT_RECORD_DELETE",
+          f"Attendance #{record.id} | {roster.qc_name if roster else 'Unknown QC'} | "
+          f"{project.name if project else 'Unknown project'} | {record.work_date} | {record.status}")
+    db.session.delete(record)
+    try:
+        db.session.commit()
+        flash("Absence record deleted successfully.", "success")
+    except Exception:
+        db.session.rollback()
+        app.logger.exception("Failed to delete absence record.")
+        flash("Unable to delete absence record. No records were changed.", "error")
+    return redirect(url_for("absent_list", from_date=return_from, to_date=return_to))
 
 
 # =========================================================
