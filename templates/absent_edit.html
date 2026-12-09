@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block body %}
+<div class="page-header">
+    <div>
+        <p class="eyebrow">ADMIN MONITORING</p>
+        <h1>Edit Absence Record</h1>
+        <p>Update one absence date without changing other records.</p>
+    </div>
+</div>
+<div class="card absent-edit-card">
+    <div class="record-summary">
+        <div><span>PROJECT</span><strong>{{ project.name }}</strong></div>
+        <div><span>QC NAME</span><strong>{{ roster.qc_name|title }}</strong></div>
+        <div><span>DATE</span><strong>{{ record.work_date.strftime("%Y-%m-%d") }}</strong></div>
+    </div>
+    <form method="POST">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="return_from" value="{{ return_from }}">
+        <input type="hidden" name="return_to" value="{{ return_to }}">
+        <div class="form-field">
+            <label for="status">Status</label>
+            <select id="status" name="status" required>
+                <option value="ABSENT" {% if record.status == "ABSENT" %}selected{% endif %}>ABSENT</option>
+                <option value="LEAVE" {% if record.status == "LEAVE" %}selected{% endif %}>LEAVE</option>
+            </select>
+        </div>
+        <div class="form-field">
+            <label for="leave_type">Leave Type</label>
+            <select id="leave_type" name="leave_type">
+                <option value="">Select leave type</option>
+                {% for value in ["VACATION", "SICK", "MATERNITY", "OTHERS"] %}
+                <option value="{{ value }}" {% if record.leave_type == value %}selected{% endif %}>{{ value }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="form-field">
+            <label for="leave_reason">Reason (optional, max 255 characters)</label>
+            <textarea id="leave_reason" name="leave_reason" maxlength="255" rows="3">{{ record.leave_reason or "" }}</textarea>
+        </div>
+        <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Save Changes</button>
+            <a class="btn btn-secondary" href="{{ url_for('absent_list', from_date=return_from, to_date=return_to) }}">Cancel</a>
+        </div>
+    </form>
+</div>
+<style>
+.absent-edit-card { max-width: 680px; padding: 24px; }
+.record-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
+.record-summary div { display: flex; flex-direction: column; gap: 5px; }
+.record-summary span { color: var(--muted); font-size: 11px; font-weight: 700; }
+.record-summary strong { font-size: 14px; }
+.form-field { margin-bottom: 18px; }
+.form-field label { display: block; margin-bottom: 7px; font-weight: 600; }
+.form-field select, .form-field textarea { width: 100%; box-sizing: border-box; padding: 11px; border: 1px solid var(--border, #777); border-radius: 7px; background: var(--card); color: inherit; font: inherit; }
+.form-actions { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 22px; }
+@media (max-width: 600px) { .record-summary { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
