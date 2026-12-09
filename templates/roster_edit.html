@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+
+{% block body %}
+<p class="eyebrow">ADMINISTRATION</p>
+<h1>Edit QC Roster</h1>
+<section class="card">
+    <h2>Update QC Name</h2>
+    <p class="muted">This updates the QC name across the active roster entries listed below. Existing Attendance and Cut-Time records remain linked to their original roster records.</p>
+    <p><strong>Assigned Projects:</strong> {{ project_names|join(", ") }}</p>
+    <form method="post" class="gridform">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="qc_name" value="{{ old_qc_name }}">
+        <label>QC Name<input name="new_qc_name" value="{{ old_qc_name }}" required maxlength="160"></label>
+        <div style="display:flex; gap:10px; align-items:end;">
+            <button type="submit">Save Changes</button>
+            <a href="{{ url_for('roster_admin') }}">Cancel</a>
+        </div>
+    </form>
+</section>
+{% endblock %}
