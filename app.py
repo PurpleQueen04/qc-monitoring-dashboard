@@ -4022,6 +4022,59 @@ def roster_admin():
     )
 
 
+@app.route("/admin/roster/edit", methods=["GET", "POST"])
+@login_required
+@admin_required
+def edit_roster_qc():
+    old_qc_name = " ".join(request.values.get("qc_name", "").split())
+    if not old_qc_name:
+        abort(400)
+
+    matching_rosters = [
+        item for item in Roster.query.filter(Roster.active.is_(True)).all()
+        if normalize_text(item.qc_name) == normalize_text(old_qc_name)
+    ]
+    if not matching_rosters:
+        flash("Active QC roster entry not found.", "error")
+        return redirect(url_for("roster_admin"))
+
+    if request.method == "POST":
+        new_qc_name = " ".join(request.form.get("new_qc_name", "").split())
+        if not new_qc_name:
+            flash("QC Name is required.", "error")
+            return redirect(url_for("edit_roster_qc", qc_name=old_qc_name))
+
+        if normalize_text(new_qc_name) != normalize_text(old_qc_name):
+            project_ids = {item.project_id for item in matching_rosters}
+            other_rows = Roster.query.filter(Roster.project_id.in_(project_ids)).all()
+            duplicates = [
+                item.project.name if item.project else str(item.project_id)
+                for item in other_rows
+                if normalize_text(item.qc_name) == normalize_text(new_qc_name)
+                and item not in matching_rosters
+            ]
+            if duplicates:
+                flash("A QC with that name already exists in: " + ", ".join(sorted(set(duplicates))), "error")
+                return redirect(url_for("edit_roster_qc", qc_name=old_qc_name))
+
+        projects_label = ", ".join(sorted({item.project.name if item.project else str(item.project_id) for item in matching_rosters}))
+        for item in matching_rosters:
+            item.qc_name = new_qc_name
+
+        audit("ROSTER_UPDATE", f"QC roster name updated | Old: {old_qc_name} | New: {new_qc_name} | Projects: {projects_label} | Roster records updated: {len(matching_rosters)} | Historical Attendance and Cut-Time records retained.")
+        try:
+            db.session.commit()
+            flash(f"QC name updated to {new_qc_name}. Historical Attendance and Cut-Time records were retained.", "success")
+            return redirect(url_for("roster_admin"))
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Failed to update QC roster name.")
+            flash("Unable to update QC name. No changes were saved.", "error")
+            return redirect(url_for("edit_roster_qc", qc_name=old_qc_name))
+
+    project_names = sorted({item.project.name if item.project else str(item.project_id) for item in matching_rosters})
+    return render_template("roster_edit.html", old_qc_name=old_qc_name, project_names=project_names)
+
 @app.post("/admin/roster/delete")
 @login_required
 @admin_required
