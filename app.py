@@ -18,6 +18,7 @@ from flask import (
 )
 
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import inspect, text
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
@@ -179,7 +180,8 @@ class Attendance(db.Model):
     leave_type = db.Column(db.String(20))
     leave_reason = db.Column(db.String(255))
 
-    time_left = db.Column(db.String(5))
+    # HALF DAY stores a start/end range, e.g. '12:00 PM - 05:00 PM'.
+    time_left = db.Column(db.String(40))
 
     updated_by = db.Column(
         db.Integer,
@@ -656,6 +658,38 @@ def setup_ot_table():
 # =========================================================
 # REQUEST AND TEMPLATE CONFIGURATION
 # =========================================================
+
+# Widen the existing attendance.time_left column without changing any records.
+_attendance_time_left_schema_checked = False
+
+
+@app.before_request
+def ensure_attendance_time_left_capacity():
+    global _attendance_time_left_schema_checked
+    if _attendance_time_left_schema_checked:
+        return
+
+    try:
+        if db.engine.dialect.name == "postgresql":
+            columns = inspect(db.engine).get_columns("attendance")
+            time_left_column = next(
+                (column for column in columns if column["name"] == "time_left"),
+                None
+            )
+            current_length = (
+                getattr(time_left_column.get("type"), "length", None)
+                if time_left_column else None
+            )
+            if time_left_column and current_length is not None and current_length < 40:
+                with db.engine.begin() as connection:
+                    connection.execute(text(
+                        "ALTER TABLE attendance ALTER COLUMN time_left TYPE VARCHAR(40)"
+                    ))
+        _attendance_time_left_schema_checked = True
+    except Exception:
+        app.logger.exception("Could not widen attendance.time_left column")
+        raise
+
 
 @app.before_request
 def office_ip_gate():
