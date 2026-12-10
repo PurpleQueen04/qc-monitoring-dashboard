@@ -253,7 +253,7 @@
                                     required
                                 >
                                     <option value="" disabled
-                                        {% if not a %}selected{% endif %}>
+                                        {% if not a or a.status == 'HALF DAY' %}selected{% endif %}>
                                         Select Status
                                     </option>
 
@@ -277,11 +277,6 @@
                                         LATE IN
                                     </option>
 
-                                    {% if a and a.status == 'HALF DAY' %}
-                                    <option value="HALF DAY" selected>
-                                        HALF DAY (Legacy)
-                                    </option>
-                                    {% endif %}
 
                                     <option value="CUT-TIME">
                                         CUT-TIME
