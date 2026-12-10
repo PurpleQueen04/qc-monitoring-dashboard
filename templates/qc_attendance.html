@@ -363,6 +363,7 @@
                             <!-- HALF DAY TIME RANGE -->
                             <div
                                 class="half-day-time-group"
+                                data-saved-range="{{ a.time_left if a and a.status == 'HALF DAY' and a.time_left else '' }}"
                                 style="display: {% if a and a.status == 'HALF DAY' %}block{% else %}none{% endif %};"
                             >
                                 <div class="cut-time-inputs">
@@ -385,6 +386,17 @@
                                             class="half-day-end-input"
                                             value=""
                                             {% if a and a.status == 'HALF DAY' %}required{% endif %}
+                                        >
+                                    </label>
+
+                                    <label>
+                                        Total Time
+                                        <input
+                                            type="text"
+                                            class="half-day-total-input"
+                                            value=""
+                                            placeholder="Automatically calculated"
+                                            readonly
                                         >
                                     </label>
                                 </div>
@@ -524,6 +536,50 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
     const halfDayTimeGroup = form.querySelector('.half-day-time-group');
     const halfDayStartInput = form.querySelector('.half-day-start-input');
     const halfDayEndInput = form.querySelector('.half-day-end-input');
+    const halfDayTotalInput = form.querySelector('.half-day-total-input');
+
+    function updateHalfDayTotal() {
+        if (!halfDayStartInput.value || !halfDayEndInput.value) {
+            halfDayTotalInput.value = '';
+            return;
+        }
+
+        const [startHour, startMinute] = halfDayStartInput.value.split(':').map(Number);
+        const [endHour, endMinute] = halfDayEndInput.value.split(':').map(Number);
+        let minutes = (endHour * 60 + endMinute) - (startHour * 60 + startMinute);
+
+        if (minutes <= 0) {
+            halfDayTotalInput.value = 'End time must be later';
+            return;
+        }
+
+        const hours = Math.floor(minutes / 60);
+        const remainingMinutes = minutes % 60;
+        halfDayTotalInput.value =
+            (hours ? hours + ' hr' + (hours === 1 ? '' : 's') : '') +
+            (hours && remainingMinutes ? ' ' : '') +
+            (remainingMinutes ? remainingMinutes + ' min' : '') ||
+            '0 min';
+    }
+
+    function parseSavedTime(value) {
+        const match = value.match(/^(\\d{1,2}):(\\d{2})\\s*(AM|PM)$/i);
+        if (!match) return '';
+        let hour = Number(match[1]) % 12;
+        if (match[3].toUpperCase() === 'PM') hour += 12;
+        return String(hour).padStart(2, '0') + ':' + match[2];
+    }
+
+    const savedRange = halfDayTimeGroup.dataset.savedRange || '';
+    if (savedRange.includes(' - ')) {
+        const parts = savedRange.split(' - ');
+        halfDayStartInput.value = parseSavedTime(parts[0]);
+        halfDayEndInput.value = parseSavedTime(parts[1]);
+        updateHalfDayTotal();
+    }
+
+    halfDayStartInput.addEventListener('input', updateHalfDayTotal);
+    halfDayEndInput.addEventListener('input', updateHalfDayTotal);
 
     const attendanceRow = form.closest('tr');
     const cutTimePanel = attendanceRow.querySelector('.cut-time-panel');
@@ -620,6 +676,7 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
 
     // INITIALIZE
     toggleAttendanceFields();
+    updateHalfDayTotal();
 });
 
 
