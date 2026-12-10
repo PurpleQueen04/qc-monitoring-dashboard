@@ -205,6 +205,8 @@
 
                                 {% if a.time_left and a.status == 'UNDERTIME' %}
                                     · Time left {{ a.time_left }}
+                                {% elif a.time_left and a.status == 'HALF DAY' %}
+                                    · Until {{ a.time_left }}
                                 {% endif %}
                             </span>
                         </span>
@@ -266,6 +268,11 @@
                                     <option value="UNDERTIME"
                                         {% if a and a.status == 'UNDERTIME' %}selected{% endif %}>
                                         UNDERTIME
+                                    </option>
+
+                                    <option value="HALF DAY"
+                                        {% if a and a.status == 'HALF DAY' %}selected{% endif %}>
+                                        HALF DAY
                                     </option>
 
                                     <option value="CUT-TIME">
@@ -339,14 +346,14 @@
                             <!-- TIME LEFT -->
                             <div
                                 class="time-left-group"
-                                style="display: {% if a and a.status == 'UNDERTIME' %}block{% else %}none{% endif %};"
+                                style="display: {% if a and a.status in ['UNDERTIME', 'HALF DAY'] %}block{% else %}none{% endif %};"
                             >
                                 <input
                                     name="time_left"
                                     type="time"
                                     class="time-left-input"
                                     value="{{ a.time_left if a and a.time_left else '' }}"
-                                    {% if a and a.status == 'UNDERTIME' %}required{% endif %}
+                                    {% if a and a.status in ['UNDERTIME', 'HALF DAY'] %}required{% endif %}
                                 >
                             </div>
                         </form>
@@ -512,13 +519,16 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
             leaveReasonInput.value = '';
         }
 
-        // UNDERTIME
+        // UNDERTIME / HALF DAY TIME
+        const needsTime =
+            status === 'UNDERTIME' || status === 'HALF DAY';
+
         timeLeftGroup.style.display =
-            status === 'UNDERTIME' ? 'block' : 'none';
+            needsTime ? 'block' : 'none';
 
-        timeLeftInput.required = status === 'UNDERTIME';
+        timeLeftInput.required = needsTime;
 
-        if (status !== 'UNDERTIME') {
+        if (!needsTime) {
             timeLeftInput.value = '';
         }
 
