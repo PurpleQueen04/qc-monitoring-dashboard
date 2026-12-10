@@ -1312,7 +1312,7 @@ def qc_attendance():
         for group in roster_groups
         if (
             group["attendance"]
-            and group["attendance"].status == "PRESENT"
+            and group["attendance"].status in ("PRESENT", "HALF DAY")
         )
     )
 
@@ -1465,6 +1465,7 @@ def update_attendance(roster_id):
         "PRESENT",
         "ABSENT",
         "UNDERTIME",
+        "HALF DAY",
         "LEAVE"
     )
 
@@ -1522,14 +1523,14 @@ def update_attendance(roster_id):
         "time_left", ""
     ).strip() or None
 
-    if status == "UNDERTIME" and not time_left:
+    if status in ("UNDERTIME", "HALF DAY") and not time_left:
         flash(
-            "Time Left is required for UNDERTIME.",
+            "Time is required for UNDERTIME and HALF DAY.",
             "error"
         )
         return dashboard_redirect(work_date)
 
-    if status != "UNDERTIME":
+    if status not in ("UNDERTIME", "HALF DAY"):
         time_left = None
 
     # -----------------------------------------------------
