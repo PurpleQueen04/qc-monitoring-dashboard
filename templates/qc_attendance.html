@@ -206,7 +206,7 @@
                                 {% if a.time_left and a.status == 'UNDERTIME' %}
                                     · Time left {{ a.time_left }}
                                 {% elif a.time_left and a.status == 'HALF DAY' %}
-                                    · Until {{ a.time_left }}
+                                    · {{ a.time_left }}
                                 {% endif %}
                             </span>
                         </span>
@@ -343,18 +343,51 @@
                                 </div>
                             </div>
 
-                            <!-- TIME LEFT -->
+                            <!-- UNDERTIME TIME -->
                             <div
                                 class="time-left-group"
-                                style="display: {% if a and a.status in ['UNDERTIME', 'HALF DAY'] %}block{% else %}none{% endif %};"
+                                style="display: {% if a and a.status == 'UNDERTIME' %}block{% else %}none{% endif %};"
                             >
-                                <input
-                                    name="time_left"
-                                    type="time"
-                                    class="time-left-input"
-                                    value="{{ a.time_left if a and a.time_left else '' }}"
-                                    {% if a and a.status in ['UNDERTIME', 'HALF DAY'] %}required{% endif %}
-                                >
+                                <label>
+                                    Time Left
+                                    <input
+                                        name="time_left"
+                                        type="time"
+                                        class="time-left-input"
+                                        value="{{ a.time_left if a and a.status == 'UNDERTIME' and a.time_left else '' }}"
+                                        {% if a and a.status == 'UNDERTIME' %}required{% endif %}
+                                    >
+                                </label>
+                            </div>
+
+                            <!-- HALF DAY TIME RANGE -->
+                            <div
+                                class="half-day-time-group"
+                                style="display: {% if a and a.status == 'HALF DAY' %}block{% else %}none{% endif %};"
+                            >
+                                <div class="cut-time-inputs">
+                                    <label>
+                                        Start Time
+                                        <input
+                                            name="half_day_start"
+                                            type="time"
+                                            class="half-day-start-input"
+                                            value=""
+                                            {% if a and a.status == 'HALF DAY' %}required{% endif %}
+                                        >
+                                    </label>
+
+                                    <label>
+                                        End Time
+                                        <input
+                                            name="half_day_end"
+                                            type="time"
+                                            class="half-day-end-input"
+                                            value=""
+                                            {% if a and a.status == 'HALF DAY' %}required{% endif %}
+                                        >
+                                    </label>
+                                </div>
                             </div>
                         </form>
 
@@ -488,6 +521,9 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
 
     const timeLeftGroup = form.querySelector('.time-left-group');
     const timeLeftInput = form.querySelector('.time-left-input');
+    const halfDayTimeGroup = form.querySelector('.half-day-time-group');
+    const halfDayStartInput = form.querySelector('.half-day-start-input');
+    const halfDayEndInput = form.querySelector('.half-day-end-input');
 
     const attendanceRow = form.closest('tr');
     const cutTimePanel = attendanceRow.querySelector('.cut-time-panel');
@@ -519,17 +555,30 @@ document.querySelectorAll('.attendance-form').forEach(function(form) {
             leaveReasonInput.value = '';
         }
 
-        // UNDERTIME / HALF DAY TIME
-        const needsTime =
-            status === 'UNDERTIME' || status === 'HALF DAY';
+        // UNDERTIME TIME
+        const isUndertime = status === 'UNDERTIME';
 
         timeLeftGroup.style.display =
-            needsTime ? 'block' : 'none';
+            isUndertime ? 'block' : 'none';
 
-        timeLeftInput.required = needsTime;
+        timeLeftInput.required = isUndertime;
 
-        if (!needsTime) {
+        if (!isUndertime) {
             timeLeftInput.value = '';
+        }
+
+        // HALF DAY START / END TIME
+        const isHalfDay = status === 'HALF DAY';
+
+        halfDayTimeGroup.style.display =
+            isHalfDay ? 'block' : 'none';
+
+        halfDayStartInput.required = isHalfDay;
+        halfDayEndInput.required = isHalfDay;
+
+        if (!isHalfDay) {
+            halfDayStartInput.value = '';
+            halfDayEndInput.value = '';
         }
 
         // CUT-TIME
