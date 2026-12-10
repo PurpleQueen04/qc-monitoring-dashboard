@@ -180,7 +180,7 @@ class Attendance(db.Model):
     leave_type = db.Column(db.String(20))
     leave_reason = db.Column(db.String(255))
 
-    # HALF DAY stores a start/end range, e.g. '12:00 PM - 05:00 PM'.
+    # Stores UNDERTIME time, LATE IN time, or legacy HALF DAY range.
     time_left = db.Column(db.String(40))
 
     updated_by = db.Column(
@@ -1346,7 +1346,7 @@ def qc_attendance():
         for group in roster_groups
         if (
             group["attendance"]
-            and group["attendance"].status in ("PRESENT", "HALF DAY")
+            and group["attendance"].status in ("PRESENT", "LATE IN", "HALF DAY")
         )
     )
 
@@ -1499,7 +1499,8 @@ def update_attendance(roster_id):
         "PRESENT",
         "ABSENT",
         "UNDERTIME",
-        "HALF DAY",
+        "LATE IN",
+        "HALF DAY",  # Keep existing HALF DAY records readable/edit-safe.
         "LEAVE"
     )
 
@@ -1550,7 +1551,7 @@ def update_attendance(roster_id):
                 return dashboard_redirect(work_date)
 
     # -----------------------------------------------------
-    # VALIDATE UNDERTIME / HALF DAY TIME RANGE
+    # VALIDATE UNDERTIME / LATE IN TIME
     # -----------------------------------------------------
 
     time_left = None
@@ -1567,42 +1568,42 @@ def update_attendance(roster_id):
             )
             return dashboard_redirect(work_date)
 
-    elif status == "HALF DAY":
-        half_day_start = request.form.get(
-            "half_day_start", ""
-        ).strip()
-        half_day_end = request.form.get(
-            "half_day_end", ""
+    elif status == "LATE IN":
+        late_in_time = request.form.get(
+            "late_in_time", ""
         ).strip()
 
-        if not half_day_start or not half_day_end:
+        if not late_in_time:
             flash(
-                "Start time and end time are required for HALF DAY.",
+                "Time is required for LATE IN.",
                 "error"
             )
             return dashboard_redirect(work_date)
 
         try:
-            start_time = datetime.strptime(half_day_start, "%H:%M")
-            end_time = datetime.strptime(half_day_end, "%H:%M")
+            parsed_late_in_time = datetime.strptime(late_in_time, "%H:%M")
         except ValueError:
             flash(
-                "Please enter valid HALF DAY start and end times.",
+                "Please enter a valid LATE IN time.",
                 "error"
             )
             return dashboard_redirect(work_date)
 
-        if end_time <= start_time:
+        time_left = parsed_late_in_time.strftime("%I:%M %p")
+
+    elif status == "HALF DAY":
+        # Preserve existing legacy records without requiring the removed
+        # start/end input fields again.
+        time_left = request.form.get(
+            "legacy_half_day_time_left", ""
+        ).strip()
+
+        if not time_left:
             flash(
-                "HALF DAY end time must be later than start time.",
+                "This is an existing HALF DAY record. Select a new attendance status to update it.",
                 "error"
             )
             return dashboard_redirect(work_date)
-
-        time_left = (
-            f"{start_time.strftime('%I:%M %p')} - "
-            f"{end_time.strftime('%I:%M %p')}"
-        )
 
     # -----------------------------------------------------
     # GET SHARED QC ROSTERS
