@@ -1516,22 +1516,59 @@ def update_attendance(roster_id):
                 return dashboard_redirect(work_date)
 
     # -----------------------------------------------------
-    # VALIDATE UNDERTIME
+    # VALIDATE UNDERTIME / HALF DAY TIME RANGE
     # -----------------------------------------------------
 
-    time_left = request.form.get(
-        "time_left", ""
-    ).strip() or None
+    time_left = None
 
-    if status in ("UNDERTIME", "HALF DAY") and not time_left:
-        flash(
-            "Time is required for UNDERTIME and HALF DAY.",
-            "error"
+    if status == "UNDERTIME":
+        time_left = request.form.get(
+            "time_left", ""
+        ).strip() or None
+
+        if not time_left:
+            flash(
+                "Time is required for UNDERTIME.",
+                "error"
+            )
+            return dashboard_redirect(work_date)
+
+    elif status == "HALF DAY":
+        half_day_start = request.form.get(
+            "half_day_start", ""
+        ).strip()
+        half_day_end = request.form.get(
+            "half_day_end", ""
+        ).strip()
+
+        if not half_day_start or not half_day_end:
+            flash(
+                "Start time and end time are required for HALF DAY.",
+                "error"
+            )
+            return dashboard_redirect(work_date)
+
+        try:
+            start_time = datetime.strptime(half_day_start, "%H:%M")
+            end_time = datetime.strptime(half_day_end, "%H:%M")
+        except ValueError:
+            flash(
+                "Please enter valid HALF DAY start and end times.",
+                "error"
+            )
+            return dashboard_redirect(work_date)
+
+        if end_time <= start_time:
+            flash(
+                "HALF DAY end time must be later than start time.",
+                "error"
+            )
+            return dashboard_redirect(work_date)
+
+        time_left = (
+            f"{start_time.strftime('%I:%M %p')} - "
+            f"{end_time.strftime('%I:%M %p')}"
         )
-        return dashboard_redirect(work_date)
-
-    if status not in ("UNDERTIME", "HALF DAY"):
-        time_left = None
 
     # -----------------------------------------------------
     # GET SHARED QC ROSTERS
